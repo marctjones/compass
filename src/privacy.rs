@@ -66,10 +66,7 @@ impl PrivacyManager {
 
         if self.config.do_not_track {
             headers.push(("DNT".to_string(), "1".to_string()));
-            headers.push((
-                "Sec-GPC".to_string(),
-                "1".to_string(),
-            ));
+            headers.push(("Sec-GPC".to_string(), "1".to_string()));
         }
 
         headers
@@ -84,9 +81,29 @@ impl PrivacyManager {
         }
     }
 
+    /// Check if fingerprint resistance is enabled
+    pub fn is_fingerprint_resistance(&self) -> bool {
+        self.config.fingerprint_resistance
+    }
+
+    /// Check if tracker blocking is enabled
+    pub fn is_block_trackers(&self) -> bool {
+        self.config.block_trackers
+    }
+
     /// Check if HTTPS-only mode is enabled
     pub fn is_https_only(&self) -> bool {
         self.config.https_only
+    }
+
+    /// Human-readable privacy status for the CLI.
+    pub fn status_report(&self) -> String {
+        format!(
+            "Fingerprint resistance: {}\nTracker blocking: {}\nHTTPS-only: {}",
+            on_off(self.is_fingerprint_resistance()),
+            on_off(self.is_block_trackers()),
+            on_off(self.is_https_only()),
+        )
     }
 
     /// Upgrade HTTP URL to HTTPS if in HTTPS-only mode
@@ -96,6 +113,14 @@ impl PrivacyManager {
         } else {
             url.to_string()
         }
+    }
+}
+
+fn on_off(enabled: bool) -> &'static str {
+    if enabled {
+        "on"
+    } else {
+        "off"
     }
 }
 
@@ -208,5 +233,14 @@ mod tests {
         assert!(fp.spoof_canvas);
         assert!(fp.get_user_agent().is_some());
         assert_eq!(fp.get_timezone(), Some("UTC"));
+    }
+
+    #[test]
+    fn test_status_report_defaults_on() {
+        let manager = PrivacyManager::new(PrivacyConfig::default());
+        let report = manager.status_report();
+        assert!(report.contains("Fingerprint resistance: on"));
+        assert!(report.contains("Tracker blocking: on"));
+        assert!(report.contains("HTTPS-only: on"));
     }
 }

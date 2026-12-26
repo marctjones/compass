@@ -59,13 +59,13 @@ Harbor already calls `BrowserBuilder` / `run_browser`. Compass has not started t
 
 ## Current status
 
-**Phase 1 (Core Library): mostly complete, with crate gaps**
+**Phase 1 (Core Library): crate builds and the CLI reports privacy defaults**
 
 - Library modules exist: `config`, `privacy`, `transport`
-- No `src/main.rs`, no binary target, and no `chrome/` UI
-- `Cargo.toml` does not declare a Rigging dependency, yet the `tor` feature is `rigging/tor`
-- `config.rs` uses `dirs` and `transport.rs` uses `nix`, neither of which is listed in `Cargo.toml`
-- README commands such as `compass --tor` and `cargo install` describe a binary that does not exist
+- `compass` binary loads config and reports privacy defaults; no `chrome/` UI
+- `dirs` and `nix` are declared; the broken `rigging/tor` feature is removed until Rigging is a standalone crate
+- Browser chrome, Rigging embedding, and Tor UI are not started yet
+- README browsing commands such as `compass --tor` wait on embedding
 
 **Phase 2 (Servo Integration via Rigging): not started in Compass; the old “blocked on servoshell fork” note is stale**
 
@@ -75,7 +75,7 @@ Rigging has forked servoshell core, exposed `BrowserBuilder`, and Harbor launche
 - Headed embedding currently injects `UnixConnector` only; Compass needs TCP and, in Tor mode, Tor
 - Harbor’s `main` troubleshooting still reports a blank window after a successful HTTP 200 over Unix sockets (last code work 2026-05-13). Compass rendering depends on that Rigging path.
 
-**Current milestone:** finish the Phase 1 crate so it builds, then integrate Rigging once Compass can depend on a patched Servo that actually renders.
+**Current milestone:** integrate Rigging once Compass can depend on a patched Servo that actually renders. Chrome, embedding, and Tor UI stay later.
 
 ## Servo Integration Architecture
 
@@ -147,8 +147,8 @@ These are future UI/window dependencies. They are not in the current crate. Rigg
 - [x] NetworkConfig
 - [x] TOML parsing (`from_str`, `load`)
 - [x] Default config path helper (`CompassConfig::default_path` → `~/.config/compass/config.toml`)
-- [ ] Load that default path from a CLI or app entry point (no binary yet)
-- [ ] Declare the `dirs` crate (used by `default_path`, missing from `Cargo.toml`)
+- [x] Load that default path from a CLI or app entry point
+- [x] Declare the `dirs` crate (used by `default_path`, missing from `Cargo.toml`)
 - [ ] Environment variable support
 
 ### 1.2 Privacy Engine
@@ -169,7 +169,7 @@ These are future UI/window dependencies. They are not in the current crate. Rigg
 - [x] TransportMode enum (Direct, Tor)
 - [x] Corsair process spawn and socket wait
 - [x] Mode switching (`set_mode` / `enable_tor` / `disable_tor`)
-- [ ] Declare `nix` (used on Unix shutdown, missing from `Cargo.toml`)
+- [x] Declare `nix` (used on Unix shutdown, missing from `Cargo.toml`)
 - [ ] Align Corsair socket path with Corsair’s default (`/tmp/servo-sockets/corsair.sock`). Compass default is `/tmp/corsair.sock`
 - [ ] Match Corsair’s actual CLI. Compass passes `--socket`; Corsair reads the socket as a positional argument
 - [ ] Connection retry logic
@@ -178,9 +178,10 @@ These are future UI/window dependencies. They are not in the current crate. Rigg
 
 ### 1.4 Crate completeness
 
-- [ ] Add a `compass` binary (`src/main.rs`) with `--tor`, `--config`, and a URL argument
-- [ ] Depend on Rigging for real, or remove the `rigging/tor` feature until that dependency exists
-- [ ] `cargo test` should compile on a clean checkout
+- [x] Add a `compass` binary (`src/main.rs`) that loads config (`--config`) and reports privacy defaults
+- [ ] Add `--tor` and a URL argument once browsing starts (out of scope until Rigging embedding)
+- [x] Remove the `rigging/tor` feature until Rigging can be consumed as a standalone Cargo dependency
+- [x] `cargo test` should compile on a clean checkout
 
 ## Phase 2: Servo Integration via Rigging
 
@@ -335,8 +336,8 @@ Blocked on Corsair IPC extensions (new identity, status) and on Compass actually
 - [x] Configuration system
 - [x] Privacy manager
 - [x] Transport manager
-- [ ] Crate builds (`dirs`, `nix`, Rigging feature)
-- [ ] Runnable CLI
+- [x] Crate builds (`dirs`, `nix`, Rigging feature)
+- [x] Runnable CLI
 - [ ] Basic Corsair integration that talks IPC, not only process start
 
 ### v0.2.0 - Rigging Integration [NEXT, after v0.1.0 crate fixes]
@@ -385,16 +386,16 @@ Blocked on Corsair IPC extensions (new identity, status) and on Compass actually
 | env_logger | 0.11.x | Log output |
 | url | 2.x | URL parsing |
 | thiserror | 1.x | Error handling |
-| clap | 4.x | CLI parsing (unused until a binary exists) |
+| clap | 4.x | CLI parsing |
 | anyhow | 1.x | Config load errors |
+| dirs | 5.x | Config directories |
+| nix | 0.29.x | Unix SIGTERM when stopping Corsair |
 
-### Used in code but not declared
+### Not yet a Cargo dependency
 
 | Crate | Purpose |
 |-------|---------|
-| dirs | `CompassConfig::default_path` |
-| nix | Unix SIGTERM when stopping Corsair |
-| rigging | Referenced by feature `tor = ["rigging/tor"]` |
+| rigging | Intended embedding library. Current Rigging cannot be consumed from Compass: its manifest inherits a Harbor workspace, and optional Servo path crates at `/home/marc/servo` are resolved even with the `servo` feature off. |
 
 ### Documented in the old plan, not in the crate
 
@@ -402,8 +403,8 @@ The previous dependency table listed `rigging` as a path dependency. `Cargo.toml
 
 ## Technical Debt
 
-1. **Crate does not match its own source** (`dirs`, `nix`, `rigging/tor`)
-2. **No binary**, while README and AGENTS.md show `compass` commands
+1. **Rigging is not yet a Cargo dependency** (workspace inheritance and `/home/marc/servo` path crates)
+2. **CLI reports privacy status only**; README browsing commands wait on Rigging embedding
 3. **Blocklist** is a handful of hardcoded domains
 4. **New identity** is a stub
 5. **Corsair socket and CLI mismatch** with the Corsair daemon

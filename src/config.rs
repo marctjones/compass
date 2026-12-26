@@ -59,6 +59,16 @@ impl CompassConfig {
             .join("compass")
             .join("config.toml")
     }
+
+    /// Load `path` when it exists; otherwise return privacy-first defaults.
+    pub fn load_or_default<P: AsRef<std::path::Path>>(path: P) -> anyhow::Result<Self> {
+        let path = path.as_ref();
+        if path.exists() {
+            Self::load(path)
+        } else {
+            Ok(Self::default())
+        }
+    }
 }
 
 /// Privacy configuration
@@ -279,5 +289,45 @@ mod tests {
         assert!(config.tor.enabled);
         assert_eq!(config.tor.corsair_socket, "/tmp/my-corsair.sock");
         assert_eq!(config.window.width, 1920);
+    }
+
+    #[test]
+    fn test_privacy_defaults_are_strict() {
+        let config = PrivacyConfig::default();
+        assert!(config.fingerprint_resistance);
+        assert!(config.block_trackers);
+        assert!(config.https_only);
+        assert!(config.block_third_party_cookies);
+    }
+
+    #[test]
+    fn test_load_or_default_uses_defaults_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.toml");
+        let config = CompassConfig::load_or_default(&missing).unwrap();
+        assert!(config.privacy.fingerprint_resistance);
+        assert!(config.privacy.block_trackers);
+        assert!(config.privacy.https_only);
+    }
+
+    #[test]
+    fn test_load_or_default_reads_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            r#"
+            [privacy]
+            fingerprint_resistance = false
+            block_trackers = false
+            https_only = false
+            "#,
+        )
+        .unwrap();
+
+        let config = CompassConfig::load_or_default(&path).unwrap();
+        assert!(!config.privacy.fingerprint_resistance);
+        assert!(!config.privacy.block_trackers);
+        assert!(!config.privacy.https_only);
     }
 }

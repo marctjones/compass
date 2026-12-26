@@ -70,15 +70,23 @@ doh_server = "https://cloudflare-dns.com/dns-query"
 
 ### Running
 
+Until Rigging embedding lands, the `compass` binary loads configuration and
+reports whether privacy defaults are on:
+
 ```bash
-# Standard browsing
+# Load default config (or built-in defaults) and print privacy status
 compass
 
-# With Tor enabled
-compass --tor
+# Load a specific config file
+compass --config ~/.config/compass/config.toml
+```
 
-# Open specific URL
-compass https://example.com
+Default output with no config file:
+
+```text
+Fingerprint resistance: on
+Tracker blocking: on
+HTTPS-only: on
 ```
 
 ## Architecture

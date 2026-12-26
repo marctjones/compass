@@ -8,11 +8,11 @@
 //! and Corsair for Tor connections.
 
 use crate::config::{NetworkConfig, TorConfig};
-use std::process::{Child, Command, Stdio};
+use log::{debug, error, info, warn};
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use thiserror::Error;
-use log::{debug, info, warn, error};
 
 /// Transport errors
 #[derive(Debug, Error)]

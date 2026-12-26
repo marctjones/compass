@@ -2,7 +2,11 @@
 
 ## Overview
 
-This document describes how Compass and related projects should track the upstream Servo project, what features are missing from upstream, and the strategy for contributing back vs. maintaining locally.
+This document describes how Compass tracks Servo, what Compass needs that upstream Servo does not provide, and how the related projects pin the engine.
+
+Compass is a privacy browser. The user can turn individual transports off. When TCP or UDP is off, that transport stays hard off, including DNS, WebRTC, and QUIC paths that would use it. A Direct/Tor switch is not enough.
+
+Compass depends on Rigging, not on Servo directly. Rigging's distinct feature is embedded extended transports and the extended URL form. Corsair is a temporary Tor process until Arti can be embedded safely in Rigging.
 
 ## Repository Relationships
 
@@ -10,264 +14,215 @@ This document describes how Compass and related projects should track the upstre
 ┌─────────────────────────────────────────────────────────────────┐
 │                    servo/servo (upstream)                        │
 │                    - Base browser engine                        │
-│                    - TCP/HTTPS only                             │
-│                    - No transport abstraction                   │
+│                    - Embed API: servo::WebView (0.9.0)          │
+│                    - TCP/HTTPS networking                       │
 └──────────────────────────┬──────────────────────────────────────┘
                            │ fork
                            ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                  marctjones/servo (fork)                        │
-│                  - Track upstream main branch                   │
-│                  - Add transport abstraction patches            │
-│                  - Privacy feature patches                      │
+│                  - main: release branch                         │
+│                  - develop: integration branch                  │
+│                    4b87d3a, Servo 0.9.0                         │
+│                  - Older transport-layer work lives on develop  │
 └──────────────────────────┬──────────────────────────────────────┘
-                           │ depends on
+                           │ intended engine tree
                            ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                      Compass (browser)                          │
-│                      - Uses forked Servo                        │
-│                      - Privacy features                         │
-│                      - Tor integration                          │
-└─────────────────────────────────────────────────────────────────┘
+│                         Rigging                                  │
+│  - Extended transports and extended URL form                    │
+│  - Current embed API: BrowserBuilder                            │
+│  - Still builds a local Servo checkout at /home/marc/servo      │
+│  - Does not build fork develop yet                              │
+└──────────────────────────┬──────────────────────────────────────┘
+                           │
+              ┌────────────┴────────────┐
+              ▼                         ▼
+┌─────────────────────────┐   ┌─────────────────────────┐
+│        Compass          │   │         Harbor          │
+│  - Privacy browser      │   │  - Local apps           │
+│  - Per-transport off    │   │  - No TCP, UDP, or IP   │
+│  - Optional Tor         │   │                         │
+│  - Corsair until Arti   │   │                         │
+│    embeds in Rigging    │   │                         │
+└─────────────────────────┘   └─────────────────────────┘
 ```
+
+Current crate status: Compass depends on neither Rigging nor Servo. `Cargo.toml` records why Rigging cannot be declared yet.
 
 ## Features Missing from Upstream Servo
 
-### 1. Transport Layer Abstraction
+### 1. Extended transports and the extended URL form
 
-**Status in Upstream**: Not present - Servo only supports TCP/HTTPS
-**Status in Our Fork**: Fully implemented
+**Status in upstream Servo 0.9.0**: TCP/HTTPS networking. Public embed API is `servo::WebView` / `WebViewBuilder`.
 
-| Feature | Upstream | Our Fork | Priority |
-|---------|----------|----------|----------|
-| Transport URL parsing | ❌ | ✅ | High |
-| Unix Domain Sockets | ❌ | ✅ | High |
-| Named Pipes (Windows) | ❌ | 🚧 | Medium |
-| Transport composition | ❌ | ✅ | Medium |
-| Tor transport | ❌ | ✅ | High |
-| QUIC transport | ❌ | 🚧 | Low |
+**Status on fork `develop` at `4b87d3a`**: Servo 0.9.0 plus older transport-layer work (`transport_url.rs`, `unix_connector.rs`, `tor_connector.rs`, HTTP loader changes). That Tor path is SOCKS5 to localhost over TCP. Fork `main` is still the November 2025 snapshot.
 
-**Recommendation**: Maintain locally. The transport URL syntax and multi-transport architecture is specific to our use case. Upstream Servo has no stated interest in this.
+**Status in Rigging**: Extended URL form and connectors exist in the Rigging crate. Headed embedding currently injects `UnixConnector` only. Rigging's Servo crates are a path dependency on `/home/marc/servo`. Rigging does not build fork `develop` yet. On `develop`, the embed crate is named `servo`, and `ServoBuilder` has no `with_connector`.
+
+| Feature | Upstream 0.9.0 | Fork develop `4b87d3a` | Rigging today |
+|---------|----------------|-------------------------|---------------|
+| Extended URL form | No | Present (older transport-layer code) | Present (`TransportUrl`) |
+| Unix domain sockets | No | Present | `UnixConnector` exported |
+| Named pipes | No | Unconfirmed as a finished Compass/Harbor path | Named in the URL form |
+| Tor | No | SOCKS5 to `127.0.0.1:9050` or `9150` | Corsair Unix-socket protocol |
+| QUIC as a named transport | Engine HTTP/3 is separate | Not the Compass hard-off policy | Named in `Transport` |
+
+**Recommendation**: Keep extended transports and the URL form in Rigging and the fork. Compass applies per-transport hard off on top of that hosting.
+
+Harbor must not use TCP, UDP, or IP. A SOCKS hop on localhost is TCP and IP. Compass TCP-off must refuse ordinary TCP. Whether a local Tor hop counts as TCP is part of choosing one stack: Rigging plus Corsair (Unix socket) or fork `develop` SOCKS5.
 
 ### 2. Unix Domain Socket Support
 
-**Status in Upstream**: Not present
-**Status in Our Fork**: Complete
+**Status in upstream**: Not the Harbor/Compass product path.
 
-Components:
-- `ServoUnixConnector` - Maps hostnames to socket paths
-- `SocketMapping` - Path validation and security
-- `hyperlocal` integration - HTTP over Unix sockets
-- `unix_client` in HttpState
+**Status on fork `develop`**: `unix_connector.rs` is present.
 
-**Recommendation**: Consider proposing upstream as an optional feature. UDS is useful for:
-- Container environments
-- Microservice communication
-- Local development servers
+**Status in Rigging**: `UnixConnector` is exported. Harbor calls `BrowserConfig::unix_only()`. Rigging's Servo backend does not enforce that field yet.
 
-Could be upstreamed as `--features unix-sockets`
+Harbor's rule is wider than Unix sockets: only transports that are not TCP, UDP, or IP. Named pipes fit that rule and are still unimplemented.
 
 ### 3. Privacy Features
 
-**Status in Upstream**: Minimal
-**Status in Our Fork**: To be implemented
+**Status in upstream**: Minimal as a privacy product.
 
-| Feature | Upstream | Our Fork | Upstream Interest |
-|---------|----------|----------|-------------------|
-| Fingerprint resistance | ❌ | 🚧 | Unknown |
-| Tracker blocking | ❌ | 🚧 | Unknown |
-| Cookie isolation | Partial | 🚧 | Possible |
-| HTTPS-only mode | ❌ | 🚧 | Likely yes |
+**Status in Compass**: Privacy defaults and a CLI status report exist. Fingerprint resistance, tracker blocking, and cookie isolation are not applied inside Servo yet.
 
-**Recommendation**:
-- HTTPS-only mode: Propose upstream (widely useful)
-- Fingerprint resistance: Maintain locally (complex, opinionated)
-- Tracker blocking: Maintain locally (requires blocklist maintenance)
+| Feature | Upstream | Compass | Notes |
+|---------|----------|---------|-------|
+| Fingerprint resistance | Minimal | Planned engine hooks | Compass-local |
+| Tracker blocking | No | Blocklist logic in the crate | Compass-local |
+| Cookie isolation | Partial | Config flags | Compass-local |
+| HTTPS-only mode | No | `maybe_upgrade_url` helper | Still obeys hard-off |
 
 ### 4. Tor Integration
 
-**Status in Upstream**: Not present and not wanted
-**Status in Our Fork**: Via Corsair daemon
+**Status in upstream**: Out of Servo's scope.
 
-**Recommendation**: Maintain locally. Tor is outside Servo's scope.
+**Status in Compass**: Optional Tor. Current crate can start Corsair and does not route page loads.
 
-### 5. Embedded Application Support (servoapp/libservo)
+**Status of Corsair**: Interim separate process until Arti can be embedded safely in Rigging. The daemon speaks connect-and-relay over a Unix socket. Compass still uses `--socket` and `/tmp/corsair.sock`; Corsair takes a positional path and defaults to `/tmp/servo-sockets/corsair.sock`.
 
-**Status in Upstream**: Basic embedding API exists
-**Status in Our Fork**: Enhanced for Harbor use case
+**Recommendation**: Keep Tor local to this project family. Do not document Corsair as a permanent process.
 
-**Recommendation**: Watch upstream `libservo` development. May be able to contribute improvements.
+### 5. Embedding
+
+**Status in upstream Servo 0.9.0**: `servo::WebView` and `WebViewBuilder`.
+
+**Status in Rigging**: `BrowserBuilder`, `BrowserConfig`, and `BrowserEvent`. Compass integrates `BrowserBuilder` unless Rigging later exports a replacement. Teach only names the Rigging crate exports.
+
+**Recommendation**: Compass hosts Servo through Rigging so extended transports and the extended URL form stay shared with Harbor. Rigging's distinct feature is those transports and that URL form. Embedding is how they are hosted.
 
 ## Tracking Strategy by Project
 
 ### marctjones/servo (Fork)
 
-**Tracking Approach**: Rebase on upstream periodically
+**Integration branch**: `develop` at `4b87d3a`, Servo 0.9.0.
 
-```bash
-# Setup remotes
-git remote add upstream https://github.com/servo/servo.git
-git remote add origin https://github.com/marctjones/servo.git
+**Release branch**: `main`. Push a release to `main` only when that release is requested.
 
-# Tracking workflow
-git fetch upstream
-git checkout main
-git rebase upstream/main
+Finished fork work lands on `develop`. Do not treat the November 2025 `main` snapshot, `transport-layer`, `c0583492d60`, or a missing `develop` branch as the current engine.
 
-# Resolve conflicts in:
-# - components/net/Cargo.toml (our added dependencies)
-# - components/net/http_loader.rs (our transport dispatch)
-# - components/net/lib.rs (our module exports)
-# - components/shared/net/ (our transport types)
-
-git push origin main --force-with-lease
-```
-
-**Frequency**: Monthly or when upstream has significant changes
-
-**Conflict-Prone Files**:
-- `components/net/Cargo.toml` - Dependencies
-- `components/net/http_loader.rs` - Request dispatch
-- `components/net/lib.rs` - Module structure
-- `components/shared/net/lib.rs` - Shared types
+Rigging still needs a portable pin of this tree. Until then it builds `/home/marc/servo`.
 
 ### Compass (Browser)
 
-**Tracking Approach**: Depend on marctjones/servo fork
+**Tracking approach**: Depend on Rigging, not on Servo directly.
 
 ```toml
-# Cargo.toml
+# Intended, not declared in the current crate
 [dependencies]
-servo = { git = "https://github.com/marctjones/servo", branch = "main" }
+rigging = { git = "https://github.com/marctjones/rigging" }
 ```
 
-**When Upstream Changes**:
-1. Update fork first
-2. Rebuild Compass
-3. Fix any API breakage
-4. Update privacy hooks if rendering changed
+Compass should:
 
-### Rigging (Transport Library)
+- Follow Rigging's embed API (`BrowserBuilder` today)
+- Follow the Servo fork pin that Rigging actually builds
+- Test privacy features and per-transport hard off after Rigging updates
+- Report hosting and transport issues to Rigging
 
-**Tracking Approach**: Independent - no Servo dependency
+### Rigging
 
-Rigging is a standalone library. It duplicates some types from servoipc's transport layer but:
-- Can be used without Servo
-- Simpler API for external users
-- Harbor uses Rigging, not raw Servo
+**Tracking approach**: Rigging hosts Servo. It is not independent of Servo.
 
-**Sync Strategy**: When servoipc transport types change, evaluate if Rigging needs updates.
+Current status:
 
-### Corsair (Tor Daemon)
+- Path crates under `/home/marc/servo`
+- Headed path injects `UnixConnector` only
+- Does not build fork `develop` at `4b87d3a`
 
-**Tracking Approach**: Independent - no Servo dependency
+When the fork pin moves, rebuild Rigging, then Compass and Harbor.
 
-Corsair only needs to:
-- Track Arti releases
-- Maintain IPC protocol compatibility
+### Corsair (interim Tor process)
+
+**Tracking approach**: Independent of Servo while it remains a separate process.
+
+Corsair tracks Arti and the IPC protocol. Retire the process when Arti can be embedded safely in Rigging.
 
 ### Harbor (Local App Framework)
 
-**Tracking Approach**: Uses Rigging, not Servo directly
+**Tracking approach**: Uses Rigging, not Servo directly.
 
-Harbor only interacts with Servo through servoapp/libservo embedding.
+Harbor supports only transports that are not TCP, UDP, or IP. `unix_only()` is not enforced by Rigging yet.
 
 ## What to Implement vs. Wait
 
-### Implement Ourselves
+### Implement in this project family
 
 | Feature | Reason |
 |---------|--------|
-| Transport URL syntax | Core to our architecture, not upstream priority |
-| Unix socket connector | Core to Harbor use case |
-| Tor integration | Not in Servo's scope |
-| Fingerprint resistance | Too opinionated for upstream |
-| Composed transports | Unique to our use case |
+| Extended URL form | Rigging's distinct feature |
+| Per-transport hard off in Compass | Product rule, including DNS, WebRTC, and QUIC |
+| Unix sockets and other non-TCP/UDP/IP transports | Harbor boundary |
+| Optional Tor | Compass product; Corsair only until Arti embeds in Rigging |
+| Fingerprint resistance and tracker blocking | Compass privacy product |
 
-### Propose to Upstream
-
-| Feature | Rationale |
-|---------|-----------|
-| HTTPS-only mode | Widely useful, simple implementation |
-| Unix sockets (optional) | Container-friendly, opt-in feature |
-| Better embedding API | Benefits all libservo users |
-
-### Wait for Upstream
+### Wait for engine work
 
 | Feature | Status |
 |---------|--------|
-| WebGPU improvements | Active development |
-| WebXR improvements | Active development |
-| Performance improvements | Continuous |
-| Security fixes | Critical - merge immediately |
+| Rigging build of fork `develop` `4b87d3a` | Not done |
+| Headed paint of page content | Harbor still records a blank window after HTTP 200 |
+| WebGPU / WebXR / performance | Follow Servo |
+| Security fixes | Take from upstream through the fork |
 
 ## Merge Strategy for Security Fixes
 
 When upstream Servo publishes security fixes:
 
-1. **Immediate**: Fetch and review the fix
-2. **Same Day**: Apply to marctjones/servo fork
-3. **Test**: Ensure our transport modifications don't break
-4. **Release**: Update Compass with fixed version
-
-```bash
-# Security fix workflow
-git fetch upstream
-git cherry-pick <security-commit>
-git push origin main
-```
+1. Review the fix
+2. Apply it on the fork integration branch `develop`
+3. Rebuild Rigging against that pin
+4. Update Compass after Rigging
 
 ## Version Pinning
 
-### Current Pins
+### Current pins
 
-```toml
-# Compass Cargo.toml
-[dependencies]
-servo = { git = "https://github.com/marctjones/servo", rev = "abc123" }
-rigging = { git = "https://github.com/marctjones/rigging", tag = "v0.1.0" }
-```
+| Project | Pin today |
+|---------|-----------|
+| marctjones/servo `develop` | `4b87d3a`, Servo 0.9.0 |
+| Rigging | Local `/home/marc/servo`, not that `develop` pin |
+| Compass | No Rigging or Servo dependency in the current crate |
+
+Do not pin Compass to fork `main` or `transport-layer`.
 
 ### When to Update Pins
 
 - **Security fix**: Immediately
-- **Upstream feature needed**: As needed
-- **Regular maintenance**: Monthly
+- **Rigging can build `develop`**: Move Rigging, then Compass
+- **Regular maintenance**: When the integration branch moves
 
-## Contributing Back to Upstream
-
-### Good Candidates for Upstream PRs
-
-1. **Bug fixes** we discover
-2. **Documentation** improvements
-3. **HTTPS-only mode** implementation
-4. **Unix socket support** as optional feature
-5. **Test improvements**
-
-### PR Process
-
-1. Implement in our fork first
-2. Test thoroughly
-3. Extract minimal change for PR
-4. Follow Servo's contribution guidelines
-5. Be patient - Servo has limited maintainers
-
-### Keep Local
-
-- Transport URL syntax (too specialized)
-- Tor integration (out of scope)
-- Privacy fingerprinting (too opinionated)
-- Harbor-specific servoapp changes
-
-## Monitoring Upstream
+## Monitoring
 
 ### Watch These Areas
 
-1. **components/net/**: Network stack changes
-2. **components/script/**: Privacy-relevant APIs
-3. **ports/libservo/**: Embedding API changes
-4. **components/canvas/**: Fingerprinting surface
-5. **components/webgl/**: Fingerprinting surface
+1. **components/net/**: Network stack, DNS, and transport dispatch
+2. **components/script/**: Privacy-relevant APIs, WebRTC
+3. **components/servo/**: Embed API (`WebView` on Servo 0.9.0)
+4. **Rigging `src/lib.rs`**: Names Compass may document
+5. **QUIC / HTTP/3**: UDP hard off
 
 ### Servo Communication Channels
 
@@ -275,40 +230,14 @@ rigging = { git = "https://github.com/marctjones/rigging", tag = "v0.1.0" }
 - Zulip Chat: https://servo.zulipchat.com/
 - Blog: https://servo.org/blog/
 
-## Conflict Resolution Patterns
-
-### Transport Dispatch Conflicts
-
-When upstream changes `http_loader.rs` fetch logic:
-
-```rust
-// Our pattern: Check transport first, then call upstream logic
-fn http_fetch(...) {
-    // === OUR CODE START ===
-    if let Some(transport) = get_transport_from_url(&url) {
-        return handle_transport_fetch(transport, ...);
-    }
-    // === OUR CODE END ===
-
-    // Original upstream code continues...
-}
-```
-
-### Dependency Conflicts
-
-When upstream updates hyper/tokio versions:
-
-1. Check if hyperlocal supports new version
-2. Update our connectors for API changes
-3. Test Unix socket functionality
-4. Update Rigging if needed
+Do not send patches, issues, or comments to upstream `servo/servo` unless that is explicitly requested.
 
 ## Summary
 
 | Project | Tracks | Strategy |
 |---------|--------|----------|
-| marctjones/servo | servo/servo | Periodic rebase |
-| Compass | marctjones/servo | Pin to commit |
-| Rigging | None (independent) | Standalone |
-| Corsair | Arti releases | Track Arti |
-| Harbor | Rigging + servoapp | Pin versions |
+| marctjones/servo | servo/servo | `develop` is integration (`4b87d3a`, 0.9.0); `main` is release |
+| Rigging | marctjones/servo | Must move off `/home/marc/servo` onto `develop` |
+| Compass | Rigging | Depend on Rigging; per-transport hard off |
+| Corsair | Arti | Interim process until Arti embeds in Rigging |
+| Harbor | Rigging | No TCP, UDP, or IP |

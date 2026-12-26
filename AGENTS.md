@@ -17,10 +17,14 @@ The implementation plan has checkboxes showing exactly where we left off.
 ## Project Overview
 
 **Compass** is a privacy-focused web browser that:
-- Uses **Rigging** for Servo embedding (WebView API)
-- Adds **browser chrome** on top (toolbar, tabs, bookmarks - what Rigging stripped out)
-- Integrates **Corsair** for Tor connectivity
+- Lets the user turn individual transports off
+- Keeps TCP or UDP hard off when the user disables them, including DNS, WebRTC, and QUIC paths that would use that transport
+- Uses **Rigging** to host Servo, extended transports, and the extended URL form
+- Adds **browser chrome** on top (toolbar, tabs, bookmarks)
+- Uses **Corsair** for Tor only until Arti can be embedded safely in Rigging
 - Implements **privacy protections** (fingerprint resistance, tracker blocking)
+
+A Direct/Tor switch is not enough. Tor routing can be a separate choice. Each transport still has its own on/off control.
 
 ### How Compass Relates to Rigging and Harbor
 
@@ -30,69 +34,76 @@ The implementation plan has checkboxes showing exactly where we left off.
 ├─────────────────────────────┬───────────────────────────────────┤
 │         HARBOR              │           COMPASS                  │
 │  - No browser chrome        │  - Full browser chrome ◄── THIS   │
-│  - Backend management       │  - Tor integration                 │
-│  - UdsConnector only        │  - TorConnector + TcpConnector     │
-│  - Electron alternative     │  - Privacy browser                 │
+│  - Backend management       │  - Per-transport on/off            │
+│  - No TCP, UDP, or IP       │  - Optional Tor routing            │
+│  - Local apps (Unix sockets │  - Privacy browser                 │
+│    and similar)             │                                    │
 └─────────────────────────────┴───────────────────────────────────┘
                               │
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                    RIGGING                                       │
-│            (forked from servoshell core)                         │
-│  - WebView API                                                   │
-│  - Window management (winit/surfman)                             │
-│  - Pluggable Connector trait                                     │
-│  - NO browser chrome (Compass adds this)                         │
+│  Distinct feature:                                               │
+│  - Embedded extended transports                                  │
+│  - Extended URL form (http::tcp://, http::unix:///, http::tor://)│
+│  Current crate API: BrowserBuilder, BrowserConfig, BrowserEvent  │
+│  NO browser chrome (Compass adds this)                           │
 └─────────────────────────────────────────────────────────────────┘
                               │
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                    SERVO (upstream)                              │
+│         marctjones/servo develop @ 4b87d3a (Servo 0.9.0)         │
+│  Rigging does not build this tree yet                            │
 │  - WebRender, Stylo, Layout, Script, etc.                       │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-**Key insight**: Rigging is a fork of servoshell with browser chrome stripped out. Compass adds its own browser chrome back on top.
+**Key insight**: Rigging's distinct feature is extended transports and the extended URL form. Compass hosts those transports in a browser and adds chrome. Harbor uses Rigging for local apps that stay off TCP, UDP, and IP.
 
 ## What Compass IS vs IS NOT
 
 | Compass IS | Compass IS NOT |
 |------------|----------------|
 | A privacy browser | A general-purpose browser |
-| Using Rigging for embedding | Embedding Servo directly |
-| Adding browser chrome to Rigging | Modifying Rigging's core |
-| Using TcpConnector + TorConnector | Using UdsConnector (that's Harbor) |
+| A browser where each transport can be turned off | A Direct/Tor-only switch |
+| Using Rigging's current embed API (`BrowserBuilder`) | Embedding Servo directly |
+| Adding browser chrome in Compass | Modifying Rigging's core |
+| Optional Tor, with Corsair only until Arti fits in Rigging | A permanent Corsair process |
 | A full browser with UI | A chromeless app framework |
+| A browser that may use TCP or UDP when the user leaves them on | Harbor (Harbor stays off TCP, UDP, and IP) |
 
 ## Repository Structure
 
+Current crate:
+
 ```
 compass/
-├── Cargo.toml           # Package manifest
+├── Cargo.toml
 ├── src/
-│   ├── lib.rs           # Library exports
-│   ├── app.rs           # CompassApp - main browser
-│   ├── chrome/          # Browser UI (what Rigging doesn't have)
-│   │   ├── mod.rs
-│   │   ├── toolbar.rs   # URL bar, back/forward, etc.
-│   │   ├── tabs.rs      # Tab management
-│   │   └── bookmarks.rs # Bookmark management
-│   ├── config.rs        # Browser configuration
-│   ├── privacy.rs       # Privacy protection features
-│   └── tor.rs           # Tor integration (via Corsair)
+│   ├── lib.rs
+│   ├── main.rs          # CLI: load config, print privacy defaults
+│   ├── config.rs
+│   ├── privacy.rs
+│   └── transport.rs     # Direct/Tor routing mode and Corsair process start
+├── tests/
 ├── README.md
 ├── DESIGN.md
 └── IMPLEMENTATION_PLAN.md
 ```
 
+Planned, not in the tree yet: `app.rs`, `chrome/` (toolbar, tabs, bookmarks), and `tor.rs`.
+
+Compass does not depend on Rigging in this crate revision. `Cargo.toml` records why.
+
 ## Related Projects
 
 | Project | Purpose | Relationship |
 |---------|---------|--------------|
-| [Rigging](https://github.com/marctjones/rigging) | Servo embedding | Library dependency |
-| [Corsair](https://github.com/marctjones/corsair) | Tor daemon | Runtime dependency |
-| [Harbor](https://github.com/marctjones/harbor) | Local apps | Sibling (also uses Rigging) |
-| [Servo](https://github.com/servo/servo) | Browser engine | Via Rigging |
+| [Rigging](https://github.com/marctjones/rigging) | Extended transports, extended URL form, Servo hosting | Intended library dependency |
+| [Corsair](https://github.com/marctjones/corsair) | Interim Tor process | Runtime dependency until Arti embeds in Rigging |
+| [Harbor](https://github.com/marctjones/harbor) | Local apps with no TCP, UDP, or IP | Sibling (also uses Rigging) |
+| [marctjones/servo](https://github.com/marctjones/servo) | Servo fork; `develop` at `4b87d3a`, Servo 0.9.0 | Engine tree Rigging is meant to consume |
+| [Servo](https://github.com/servo/servo) | Upstream browser engine | Via the fork and Rigging |
 
 ## Coding Standards
 
@@ -117,19 +128,25 @@ impl Default for PrivacyConfig {
     }
 }
 
-// Good: Clear transport mode handling
-pub enum TransportMode {
-    Direct,  // Standard TCP
-    Tor,     // Via Corsair daemon
+// Good: each transport can be disabled; off is hard off
+pub struct TransportPolicy {
+    pub tcp: bool,
+    pub udp: bool,
+    pub tor: bool,
 }
 
-// Good: Feature gating
-#[cfg(feature = "tor")]
-pub fn enable_tor(&mut self) -> Result<(), TransportError> {
-    self.ensure_corsair_running()?;
-    self.mode = TransportMode::Tor;
-    Ok(())
+impl TransportPolicy {
+    pub fn allows_tcp(&self) -> bool {
+        self.tcp
+    }
+
+    pub fn allows_udp(&self) -> bool {
+        self.udp
+    }
 }
+
+// Existing crate code still has Direct/Tor routing. Keep that status
+// accurate in the plan. New work implements per-transport policy.
 ```
 
 ### Privacy Patterns
@@ -162,23 +179,56 @@ Compass enables privacy protections by default:
 - HTTPS-only mode
 - Do Not Track / Global Privacy Control headers
 
-### Tor Integration
+### Per-transport hard off
 
-Compass uses Corsair daemon (not direct Arti) due to Arti/Stylo conflicts:
+The user can turn individual transports off.
+
+When **TCP is off**, Compass must not use TCP for:
+- HTTP and HTTPS page loads
+- DNS over TCP
+- DNS over HTTPS (HTTPS rides on TCP)
+- WebRTC candidates that use TCP
+- Any other engine path that would open TCP
+
+When **UDP is off**, Compass must not use UDP for:
+- DNS over UDP
+- WebRTC
+- QUIC / HTTP/3
+- Any other engine path that would open UDP
+
+A failed Tor attempt, a missing connector, or a page request is not a reason to open a disabled transport.
+
+### Tor and Corsair
+
+Tor is optional routing. It is not a substitute for the TCP and UDP switches.
+
+Until Arti can be embedded safely in Rigging, Compass uses the Corsair process:
 
 ```
 ┌─────────────────┐     IPC      ┌─────────────────┐
 │     Compass     │◄────────────►│     Corsair     │
-│  (with Servo)   │  Unix Socket │   (with Arti)   │
+│  (via Rigging)  │  Unix Socket │   (with Arti)   │
 └─────────────────┘              └─────────────────┘
 ```
 
-### Transport Modes
+When Arti can be embedded safely in Rigging, Corsair is no longer needed as its own process. Do not document the separate process as permanent. Do not embed Arti in Compass today.
 
-1. **Direct**: Standard TCP connections
-2. **Tor**: All traffic routed through Tor via Corsair
+### Extended URL form
 
-Users can switch modes at runtime via UI toggle.
+Rigging extends URL syntax so the transport is explicit:
+
+```
+http::tcp//example.com/
+https::tor//check.torproject.org/
+http::unix///tmp/app.sock/
+http://example.onion/          # .onion selects Tor
+```
+
+Compass applies the user's transport switches to these URLs. An explicit transport that the user turned off fails.
+
+### Transport routing (current crate vs product)
+
+The current `TransportManager` still switches `Direct` and `Tor`, and can start Corsair. That is crate status. Product work replaces "mode" with per-transport policy and then enforces that policy in Rigging and Servo.
 
 ## Development Tasks
 
@@ -187,24 +237,29 @@ Users can switch modes at runtime via UI toggle.
 1. Add configuration option to `PrivacyConfig` in `config.rs`
 2. Implement protection logic in `privacy.rs`
 3. Wire into browser at appropriate hook point
-4. Add UI control (in Servo shell)
+4. Add UI control
 5. Write tests
 6. Update documentation
 
-### Integrating with Servo
+### Integrating with Rigging
 
-Compass extends Servo's functionality. Key integration points:
-- Network stack (transport selection)
+Compass uses Rigging for hosting and transports. Key integration points:
+- `BrowserBuilder` / `BrowserConfig` / `BrowserEvent`
+- Extended URL form and transport selection
+- Hard-off enforcement for disabled transports, including DNS, WebRTC, and QUIC
 - Cookie storage (isolation)
 - Rendering (fingerprint spoofing)
 - User agent (normalization)
 
+The Servo fork integration branch is `develop` at `4b87d3a` (Servo 0.9.0). Rigging does not build that pin yet.
+
 ### Modifying Transport Behavior
 
-1. Update `TransportManager` in `transport.rs`
-2. Coordinate with Rigging library if needed
-3. Test with both Direct and Tor modes
-4. Handle mode switching gracefully
+1. Add per-transport on/off state (the current Direct/Tor enum is not the product)
+2. Enforce hard off for DNS, WebRTC, QUIC, and HTTP on a disabled transport
+3. Coordinate with Rigging
+4. Test TCP off, UDP off, and Tor on or off
+5. Keep Corsair as the interim Tor process only
 
 ## Common Commands
 
@@ -212,18 +267,15 @@ Compass extends Servo's functionality. Key integration points:
 # Build
 cargo build --release
 
-# Build without Tor
-cargo build --release --no-default-features
-
 # Run tests
 cargo test
 
-# Run with Tor enabled
-compass --tor
-
-# Run with custom config
+# Current CLI: load config and print privacy defaults
+compass
 compass --config ~/.config/compass/config.toml
 ```
+
+`compass --tor` and browsing commands wait on Rigging embedding.
 
 ## Configuration
 
@@ -233,6 +285,9 @@ compass --config ~/.config/compass/config.toml
 ```
 
 ### Configuration File
+
+Current crate config:
+
 ```toml
 [privacy]
 fingerprint_resistance = true
@@ -262,6 +317,10 @@ dns_over_https = true
 doh_server = "https://cloudflare-dns.com/dns-query"
 ```
 
+Product config still needs explicit TCP and UDP (and other transport) switches. `default_transport = "tcp"` or `"tor"` is the current crate shape, not the finished policy.
+
+DNS over HTTPS uses TCP. If TCP is off, DoH must not run.
+
 ## Privacy Features Reference
 
 ### Fingerprint Resistance
@@ -285,11 +344,13 @@ doh_server = "https://cloudflare-dns.com/dns-query"
 
 ## Important Notes
 
-1. **Arti/Stylo Conflict**: Never try to embed Arti in Servo directly
-2. **Privacy Defaults**: Always default to more privacy
-3. **User Choice**: Allow disabling for compatibility
-4. **Performance**: Privacy features should not significantly impact speed
-5. **Testing**: Test both with and without Tor
+1. **Hard off**: TCP or UDP turned off stays off, including DNS, WebRTC, and QUIC
+2. **Corsair is temporary**: Use the process until Arti can be embedded safely in Rigging
+3. **Privacy Defaults**: Always default to more privacy
+4. **User Choice**: Allow disabling protections and transports
+5. **Performance**: Privacy features should not significantly impact speed
+6. **Testing**: Test with TCP off, with UDP off, and with Tor on and off
+7. **Servo pin**: Fork integration branch is `develop` at `4b87d3a`, Servo 0.9.0
 
 ## Error Handling
 
@@ -312,14 +373,21 @@ pub enum CompassError {
 
 ## Integration Testing
 
-### With Corsair
+### Current CLI
 ```bash
-# Start Corsair daemon
-corsair --socket /tmp/corsair.sock &
-
-# Run Compass with Tor
-compass --tor https://check.torproject.org
+compass
+# Fingerprint resistance: on
+# Tracker blocking: on
+# HTTPS-only: on
 ```
+
+### With Corsair (after embedding)
+```bash
+# Corsair's current CLI takes a positional socket path
+corsair /tmp/servo-sockets/corsair.sock &
+```
+
+Compass still starts Corsair with `--socket` and default `/tmp/corsair.sock`. Align those before treating Tor process start as matching the daemon.
 
 ### Privacy Testing
 ```bash
@@ -327,48 +395,52 @@ compass --tor https://check.torproject.org
 compass https://browserleaks.com/canvas
 
 # Test tracker blocking
-compass https://example.com  # Monitor blocked requests
+compass https://example.com
 ```
+
+Those browsing commands wait on Rigging embedding. When they exist, also test that TCP off blocks HTTPS, DoH, and TCP WebRTC, and that UDP off blocks UDP DNS, WebRTC, and QUIC.
 
 ## Security Considerations
 
-1. **Process Isolation**: Corsair runs as separate process
-2. **Minimal Permissions**: Browser runs with user privileges
-3. **No Logging Sensitive Data**: URLs, cookies not logged
-4. **Secure Defaults**: All privacy features on by default
+1. **Process Isolation**: Corsair runs as a separate process only until Arti can be embedded safely in Rigging
+2. **Hard-off transports**: A disabled transport stays unused
+3. **Minimal Permissions**: Browser runs with user privileges
+4. **No Logging Sensitive Data**: URLs, cookies not logged
+5. **Secure Defaults**: All privacy features on by default
 
 ## Using Rigging's API
 
-Compass uses Rigging's WebView API with TcpConnector (normal browsing) or TorConnector (Tor):
+Rigging currently exports `BrowserBuilder`, `BrowserConfig`, and `BrowserEvent` (also under `rigging::embed`). Integrate that API. Teach only names the Rigging crate exports.
 
 ```rust
-use rigging::{WebView, WebViewConfig, TcpConnector, TorConnector};
+use rigging::{BrowserBuilder, BrowserConfig, BrowserEvent};
 
-// Create a WebView for normal browsing
-let webview = WebView::new(
-    WebViewConfig {
-        initial_url: "https://example.com".into(),
-        width: 1280,
-        height: 800,
-        device_pixel_ratio: 1.0,
-    },
-    TcpConnector,  // or TorConnector for Tor mode
-    &window,
-)?;
+let config = BrowserConfig::new("https://example.com/")
+    .with_title("Compass")
+    .with_size(1280, 800);
 
-// Handle events
-for event in webview.tick() {
-    match event {
-        WebViewEvent::NavigationRequest { url, .. } => {
-            // Update URL bar
+BrowserBuilder::new()
+    .config(config)
+    .on_event(|event| {
+        match event {
+            BrowserEvent::TitleChanged { title } => {
+                // Update window title / tab title
+            }
+            BrowserEvent::Navigation(nav) => {
+                // Update URL bar from navigation events
+                let _ = nav;
+            }
+            _ => {}
         }
-        WebViewEvent::TitleChanged(title) => {
-            // Update window title / tab title
-        }
-        // ...
-    }
-}
+    })
+    .run()?;
 ```
+
+`BrowserBuilder::run` starts the window and event loop. Compass is not calling this yet. Harbor already launches `BrowserBuilder`.
+
+Rigging also exports `Transport` and `TransportUrl` for the extended URL form. Compass should apply the user's transport switches on top of that form.
+
+Headed Rigging embedding currently injects `UnixConnector` only. Compass browsing needs TCP and, when Tor is on, Tor, and it needs hard-off enforcement. `UnixConnector` is Harbor's local path.
 
 ## Common Mistakes to Avoid
 
@@ -383,43 +455,37 @@ use servo::Servo;
 
 **RIGHT:**
 ```rust
-use rigging::{WebView, WebViewConfig, TcpConnector};
+use rigging::{BrowserBuilder, BrowserConfig};
 ```
 
-**WHY:** Compass uses Rigging for Servo embedding. Rigging provides the stable API.
+**WHY:** Compass hosts Servo through Rigging. Rigging currently exports `BrowserBuilder`. Servo 0.9.0 on the fork also has its own embed types; Compass still goes through Rigging so Harbor and Compass share extended transports and the extended URL form.
 
 ### 2. DO NOT Modify Rigging for Compass-Specific Features
 
 **WRONG:**
-- Adding Tor-specific code to Rigging
 - Adding browser chrome to Rigging
+- Putting Compass transport-switch UI into Rigging
 
 **RIGHT:**
-- Implement TorConnector that uses Corsair
-- Add browser chrome in Compass's `chrome/` module
+- Keep chrome and Compass policy in Compass
+- Ask Rigging for transport hosting and the extended URL form
 
 **WHY:** Rigging is shared with Harbor. Compass-specific code stays in Compass.
 
-### 3. DO NOT Use UdsConnector
+### 3. DO NOT Treat Harbor's Local-Only Path as Compass Browsing
 
 **WRONG:**
 ```rust
-use rigging::UdsConnector;
-let webview = WebView::new(config, UdsConnector, &window)?;
+let config = BrowserConfig::new("https://example.com/").unix_only();
 ```
 
 **RIGHT:**
-```rust
-use rigging::{TcpConnector, TorConnector};
-// Normal browsing
-let webview = WebView::new(config, TcpConnector, &window)?;
-// Tor browsing
-let webview = WebView::new(config, TorConnector::new(corsair_socket)?, &window)?;
-```
+- Compass leaves internet transports available unless the user turns them off
+- Harbor uses transports that are not TCP, UDP, or IP
 
-**WHY:** UdsConnector is for Harbor (local apps). Compass is a web browser.
+**WHY:** Compass is a web browser. Harbor is a local app runner. `unix_only()` is a Harbor restriction, and Rigging does not enforce it yet.
 
-### 4. DO NOT Embed Arti Directly
+### 4. DO NOT Treat Corsair as Permanent, and DO NOT Embed Arti in Compass
 
 **WRONG:**
 ```rust
@@ -428,12 +494,11 @@ use arti_client::TorClient;
 
 **RIGHT:**
 ```rust
-// Use Corsair daemon via TorConnector
-use rigging::TorConnector;
-let connector = TorConnector::new("/tmp/corsair.sock")?;
+// Interim: Tor through the Corsair process, reached via Rigging
+// Later: Arti embedded safely in Rigging, and Corsair retired
 ```
 
-**WHY:** Arti conflicts with Stylo (both use different SpiderMonkey versions). Corsair runs Arti in a separate process.
+**WHY:** Corsair exists because Arti has not been shown safe to embed with this Servo/Rigging stack. The product rule is that the separate process lasts only until that embedding is safe. Compass itself still should not pull Arti in.
 
 ### 5. DO NOT Forget Privacy Defaults
 
@@ -480,6 +545,28 @@ log::info!("Navigation started");
 ```
 
 **WHY:** Privacy browser. Logs could leak user activity.
+
+### 7. DO NOT Implement Transport Policy as Only Direct vs Tor
+
+**WRONG:**
+```rust
+pub enum TransportMode {
+    Direct,  // Standard TCP
+    Tor,     // Via Corsair daemon
+}
+```
+
+**RIGHT:**
+```rust
+// Each transport has its own switch. TCP off and UDP off are hard off,
+// including DNS, WebRTC, and QUIC.
+```
+
+**WHY:** The user must be able to turn individual transports off. A Direct/Tor switch leaves UDP, DNS, WebRTC, and QUIC uncontrolled.
+
+### 8. DO NOT Teach Rigging Names the Crate Does Not Export
+
+Use `BrowserBuilder`, `BrowserConfig`, `BrowserEvent`, `Transport`, and `TransportUrl`. Check `rigging` `src/lib.rs` before documenting any other public type. Compass integrates `BrowserBuilder` unless Rigging later exports a replacement.
 
 ## Development Workflow: TDD and Commits
 
@@ -541,8 +628,9 @@ git clone https://github.com/marctjones/compass.wiki.git
 
 ## Related Projects
 
-- [Rigging](https://github.com/marctjones/rigging) - Servo embedding (forked from servoshell)
-- [Corsair](https://github.com/marctjones/corsair) - Tor daemon
-- [Harbor](https://github.com/marctjones/harbor) - Local app framework (sibling project)
+- [Rigging](https://github.com/marctjones/rigging) - Extended transports and extended URL form; hosts Servo
+- [Corsair](https://github.com/marctjones/corsair) - Interim Tor process until Arti embeds in Rigging
+- [Harbor](https://github.com/marctjones/harbor) - Local apps with no TCP, UDP, or IP
+- [marctjones/servo](https://github.com/marctjones/servo) - Fork; `develop` at `4b87d3a`, Servo 0.9.0
 - [Servo](https://github.com/servo/servo) - Browser engine (via Rigging)
 - [Tor Browser](https://www.torproject.org/) - Reference for privacy features

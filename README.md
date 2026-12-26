@@ -1,14 +1,15 @@
 # Compass 🧭
 
-Privacy-focused web browser built on the Servo engine with integrated Tor support.
+Privacy-focused web browser built on the Servo engine. The user can turn individual transports off.
 
 ## Overview
 
 Compass is a privacy-first web browser that combines:
-- **Servo Engine**: Modern, memory-safe browser engine written in Rust
-- **Tor Integration**: Optional traffic routing through Tor via Corsair daemon
+- **Servo Engine**: Hosted through Rigging. Fork integration branch is `develop` at `4b87d3a` (Servo 0.9.0)
+- **Per-transport control**: Each transport can be turned off. TCP or UDP off is hard off, including DNS, WebRTC, and QUIC
+- **Tor Integration**: Optional Tor routing. Corsair is the Tor process only until Arti can be embedded safely in Rigging
 - **Privacy by Default**: Fingerprint resistance, tracker blocking, cookie isolation
-- **Transport Flexibility**: Multiple transport backends via Rigging library
+- **Extended transports**: Rigging's extended transports and extended URL form
 
 ## Features
 
@@ -19,16 +20,21 @@ Compass is a privacy-first web browser that combines:
 - **HTTPS-Only Mode**: Automatically upgrades insecure connections
 - **Do Not Track / GPC**: Sends privacy preference signals
 
+### Transport control
+- **Per-transport switches**: Turn TCP, UDP, Tor, and other transports off independently
+- **Hard off**: Disabled TCP or UDP stays unused on HTTP, DNS, WebRTC, and QUIC
+- **Extended URL form**: Rigging URLs such as `http::tcp//`, `https::tor//`, and `http::unix:///`
+
 ### Tor Integration
-- **One-Click Tor**: Enable/disable Tor routing instantly
-- **Corsair Daemon**: Isolated Tor process with binary IPC protocol
+- **Optional Tor**: Enable Tor routing separately from the TCP and UDP switches
+- **Corsair Daemon**: Interim Tor process with binary IPC, until Arti can be embedded safely in Rigging
 - **New Identity**: Request fresh Tor circuits on demand
 - **Per-Tab Isolation**: Optional new identity per tab
 
 ### Network
-- **Transport Abstraction**: Uses Rigging for flexible transport backends
-- **DNS over HTTPS**: Encrypted DNS queries
-- **Connection Pooling**: Efficient resource usage
+- **Rigging transports**: Extended transports and the extended URL form
+- **DNS over HTTPS**: Encrypted DNS queries while TCP is on (DoH uses TCP)
+- **Connection Pooling**: Efficient resource usage on transports left on
 
 ## Quick Start
 
@@ -98,16 +104,16 @@ HTTPS-only: on
 │                                                              │
 │  ┌──────────────────┐         ┌──────────────────────────┐  │
 │  │    Browser UI    │         │      Privacy Engine      │  │
-│  │  (Servo-based)   │         │  - Tor via Corsair       │  │
-│  │                  │         │  - Transport via Rigging │  │
+│  │  (chrome in      │         │  - Per-transport switches│  │
+│  │   Compass)       │         │  - Hard off: TCP, UDP    │  │
 │  │  - Tab management│         │  - Fingerprint resist    │  │
 │  │  - Navigation    │         │  - Cookie isolation      │  │
 │  │  - Bookmarks     │         │                          │  │
 │  └──────────────────┘         └──────────────────────────┘  │
 │                                                              │
 │  ┌──────────────────────────────────────────────────────┐   │
-│  │                   Rigging Transport                   │   │
-│  │    TCP | Unix Socket | Named Pipe | Tor (Corsair)    │   │
+│  │         Rigging extended transports (BrowserBuilder)  │   │
+│  │   TCP / UDP / QUIC / Tor (Corsair until Arti embeds)  │   │
 │  └──────────────────────────────────────────────────────┘   │
 │                                                              │
 └─────────────────────────────────────────────────────────────┘
@@ -116,9 +122,10 @@ HTTPS-only: on
 ## Related Projects
 
 - [Servo](https://github.com/servo/servo) - The browser engine
-- [Corsair](https://github.com/marctjones/corsair) - Tor daemon with binary IPC
-- [Rigging](https://github.com/marctjones/rigging) - Transport layer library
-- [Harbor](https://github.com/marctjones/harbor) - Local app framework
+- [marctjones/servo](https://github.com/marctjones/servo) - Fork; `develop` at `4b87d3a`, Servo 0.9.0
+- [Corsair](https://github.com/marctjones/corsair) - Interim Tor process until Arti embeds in Rigging
+- [Rigging](https://github.com/marctjones/rigging) - Extended transports and extended URL form
+- [Harbor](https://github.com/marctjones/harbor) - Local apps with no TCP, UDP, or IP
 
 ## Building from Source
 

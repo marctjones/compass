@@ -2,35 +2,82 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Compass command-line entry point.
-//!
-//! Loads configuration and reports privacy defaults. Browser chrome, Rigging
-//! embedding, and Tor UI are not started from this binary yet.
+//! Compass browser. The window starts with TCP off.
 
-use clap::Parser;
-use compass::config::CompassConfig;
-use compass::privacy::PrivacyManager;
 use std::path::PathBuf;
 
-/// Privacy-focused browser (configuration and privacy status for now)
+use clap::Parser;
+use compass::browser::{run, LaunchOptions};
+use compass::config::CompassConfig;
+use compass::privacy::PrivacyManager;
+
+/// Privacy-focused browser. TCP starts off. Ordinary pages leave through Tor.
 #[derive(Debug, Parser)]
 #[command(name = "compass", version, about)]
 struct Cli {
+    /// URL to open. Defaults to about:blank.
+    url: Option<String>,
+
     /// Path to a Compass TOML config file
     #[arg(long, value_name = "PATH")]
     config: Option<PathBuf>,
+
+    /// Print privacy defaults and exit
+    #[arg(long)]
+    status: bool,
+
+    /// Start with TCP on
+    #[arg(long)]
+    tcp: bool,
+
+    /// Start with TCP and Tor both off
+    #[arg(long)]
+    closed: bool,
+
+    /// Run without a visible window
+    #[arg(long)]
+    headless: bool,
+
+    /// Write a screenshot and exit after the page paints
+    #[arg(long, value_name = "PATH")]
+    screenshot: Option<PathBuf>,
+
+    /// Write the load report
+    #[arg(long, value_name = "PATH")]
+    report: Option<PathBuf>,
+
+    /// Live control socket for an open window
+    #[arg(long, value_name = "PATH")]
+    control_socket: Option<PathBuf>,
 }
 
 fn main() -> anyhow::Result<()> {
-    env_logger::init();
-
     let cli = Cli::parse();
     let config = match cli.config {
         Some(path) => CompassConfig::load(path)?,
         None => CompassConfig::load_or_default(CompassConfig::default_path())?,
     };
 
-    let privacy = PrivacyManager::new(config.privacy);
-    println!("{}", privacy.status_report());
-    Ok(())
+    if cli.status {
+        let privacy = PrivacyManager::new(config.privacy);
+        println!("{}", privacy.status_report());
+        return Ok(());
+    }
+
+    let options = LaunchOptions {
+        url: cli.url.unwrap_or_else(|| "about:blank".into()),
+        headless: cli.headless || cli.screenshot.is_some(),
+        screenshot: cli.screenshot,
+        report: cli.report,
+        control_socket: cli.control_socket,
+        tcp: if cli.closed {
+            Some(false)
+        } else if cli.tcp {
+            Some(true)
+        } else {
+            None
+        },
+        tor: if cli.closed { Some(false) } else { None },
+    };
+    run(config, options)
 }

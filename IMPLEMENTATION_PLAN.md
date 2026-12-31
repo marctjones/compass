@@ -55,17 +55,18 @@ Compass shares the Rigging embedding API with **Harbor** (local desktop app fram
 | **UI** | Privacy-focused (transport switches, tracker count) | Minimal/none (app-defined) |
 | **External Links** | Ordinary browsing on transports left on | Open in OS browser |
 
-Harbor already calls `BrowserBuilder` / `run_browser`. Compass has not started that integration.
+Harbor already calls `BrowserBuilder` / `run_browser`. Compass opens a window through that API.
 
 ## Current status
 
-**Phase 1 (Core Library): crate builds and the CLI reports privacy defaults**
+**MVP window: Compass depends on Rigging, starts with TCP off, and can turn TCP on or off in the open window**
 
-- Library modules exist: `config`, `privacy`, `transport`
-- `compass` binary loads config and reports privacy defaults; no `chrome/` UI
-- `dirs` and `nix` are declared; the broken `rigging/tor` feature is removed until Rigging is a standalone crate
-- Browser chrome, Rigging embedding, and Tor UI are not started yet
-- README browsing commands such as `compass --tor` wait on embedding
+- `compass` opens a headed window with Back, Reload, a URL bar, and a TCP switch
+- TCP starts off. Ordinary HTTP and HTTPS leave through Tor. `.onion` stays on Tor when TCP is on
+- `--tcp` starts with TCP on. `--closed` turns TCP and Tor off
+- `--status` still prints privacy defaults
+- UDP and WebRTC stay off
+- Privacy chrome beyond the TCP switch, tabs, and bookmarks wait
 
 **Phase 2 (Servo Integration via Rigging): not started in Compass; the old “blocked on servoshell fork” note is stale**
 

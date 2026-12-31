@@ -8,9 +8,10 @@ use std::process::Command;
 fn compass_reports_privacy_defaults_on() {
     let config_home = tempfile::tempdir().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_compass"))
+        .arg("--status")
         .env("XDG_CONFIG_HOME", config_home.path())
         .output()
-        .expect("run compass");
+        .expect("run compass --status");
 
     assert!(
         output.status.success(),
@@ -47,10 +48,11 @@ fn compass_loads_config_and_reports_overrides() {
     .unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_compass"))
+        .arg("--status")
         .arg("--config")
         .arg(&path)
         .output()
-        .expect("run compass --config");
+        .expect("run compass --status --config");
 
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);

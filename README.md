@@ -76,23 +76,22 @@ doh_server = "https://cloudflare-dns.com/dns-query"
 
 ### Running
 
-Until Rigging embedding lands, the `compass` binary loads configuration and
-reports whether privacy defaults are on:
+`compass` opens a window with TCP off. Ordinary pages leave through Tor.
+The toolbar has Back, Reload, the URL bar, and a TCP switch that changes the
+open window.
 
 ```bash
-# Load default config (or built-in defaults) and print privacy status
+# Open the Compass window with TCP off
 compass
 
-# Load a specific config file
-compass --config ~/.config/compass/config.toml
-```
+# Open a URL
+compass https://example.com/
 
-Default output with no config file:
+# Start with TCP on
+compass --tcp https://example.com/
 
-```text
-Fingerprint resistance: on
-Tracker blocking: on
-HTTPS-only: on
+# Print privacy defaults and exit
+compass --status
 ```
 
 ## Architecture

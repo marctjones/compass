@@ -4,8 +4,8 @@
 
 //! Compass - Privacy-focused Web Browser
 //!
-//! Compass is a privacy-focused web browser built on the Servo engine with
-//! integrated Tor support via Corsair daemon.
+//! Compass is a privacy-focused web browser. Servo is hosted through Rigging.
+//! TCP starts off. Ordinary pages leave through in-process Tor in Rigging.
 //!
 //! # Architecture
 //!
@@ -16,7 +16,7 @@
 //! │                                                              │
 //! │  ┌──────────────────┐         ┌──────────────────────────┐  │
 //! │  │    Browser UI    │         │      Privacy Engine      │  │
-//! │  │  (Servo-based)   │         │  - Tor via Corsair       │  │
+//! │  │  (Servo-based)   │         │  - TCP switch            │  │
 //! │  │                  │         │  - Transport via Rigging │  │
 //! │  │  - Tab management│         │  - Fingerprint resist    │  │
 //! │  │  - Navigation    │         │  - Cookie isolation      │  │
@@ -25,7 +25,7 @@
 //! │                                                              │
 //! │  ┌──────────────────────────────────────────────────────┐   │
 //! │  │                   Rigging Transport                   │   │
-//! │  │    TCP | Unix Socket | Named Pipe | Tor (Corsair)    │   │
+//! │  │    TCP | Unix Socket | Tor (in-process Arti)         │   │
 //! │  └──────────────────────────────────────────────────────┘   │
 //! │                                                              │
 //! └─────────────────────────────────────────────────────────────┘
@@ -33,11 +33,15 @@
 //!
 //! # Features
 //!
-//! - **Tor Integration**: Routes traffic through Tor via Corsair daemon
-//! - **Transport Flexibility**: Supports multiple transports via Rigging
+//! - **TCP switch**: The window starts with TCP off. Turning TCP on or off
+//!   changes the already-open window.
+//! - **Tor**: With TCP off, ordinary HTTP and HTTPS leave through Tor.
+//!   `.onion` stays on Tor when TCP is on.
 //! - **Privacy by Default**: Fingerprint resistance, cookie isolation
-//! - **Servo Engine**: Modern, memory-safe browser engine
+//! - **Servo Engine**: Hosted through Rigging
 
+pub mod browser;
+pub mod chrome;
 pub mod config;
 pub mod privacy;
 pub mod transport;

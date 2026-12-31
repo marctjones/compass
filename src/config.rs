@@ -25,6 +25,10 @@ pub struct CompassConfig {
     /// Network settings
     #[serde(default)]
     pub network: NetworkConfig,
+
+    /// Per-transport switches. TCP starts off.
+    #[serde(default)]
+    pub transport: TransportConfig,
 }
 
 impl Default for CompassConfig {
@@ -34,6 +38,43 @@ impl Default for CompassConfig {
             tor: TorConfig::default(),
             window: WindowConfig::default(),
             network: NetworkConfig::default(),
+            transport: TransportConfig::default(),
+        }
+    }
+}
+
+/// Per-transport switches. TCP off is the Compass default.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransportConfig {
+    /// Ordinary HTTP and HTTPS may use TCP when this is on.
+    #[serde(default)]
+    pub tcp: bool,
+
+    /// Tor is on by default so TCP-off browsing can reach the web.
+    #[serde(default = "default_true")]
+    pub tor: bool,
+
+    /// UDP stays off unless the user turns it on. Compass leaves it off.
+    #[serde(default)]
+    pub udp: bool,
+
+    /// File loads stay available.
+    #[serde(default = "default_true")]
+    pub file: bool,
+
+    /// Unix socket loads stay available.
+    #[serde(default = "default_true")]
+    pub unix: bool,
+}
+
+impl Default for TransportConfig {
+    fn default() -> Self {
+        Self {
+            tcp: false,
+            tor: true,
+            udp: false,
+            file: true,
+            unix: true,
         }
     }
 }
@@ -267,6 +308,9 @@ mod tests {
         assert!(config.privacy.fingerprint_resistance);
         assert!(config.privacy.block_third_party_cookies);
         assert!(!config.tor.enabled);
+        assert!(!config.transport.tcp);
+        assert!(config.transport.tor);
+        assert!(!config.transport.udp);
     }
 
     #[test]

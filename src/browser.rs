@@ -1,0 +1,154 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Open a Compass window through Rigging. Networking stays in Rigging.
+
+use std::path::PathBuf;
+
+use rigging::embed::{BrowserBuilder, BrowserConfig};
+use rigging::Policy;
+
+use crate::chrome::CompassChrome;
+use crate::config::CompassConfig;
+
+/// Launch options for the Compass window.
+#[derive(Debug, Clone)]
+pub struct LaunchOptions {
+    pub url: String,
+    pub headless: bool,
+    pub screenshot: Option<PathBuf>,
+    pub report: Option<PathBuf>,
+    pub control_socket: Option<PathBuf>,
+    pub tcp: Option<bool>,
+    pub tor: Option<bool>,
+}
+
+impl Default for LaunchOptions {
+    fn default() -> Self {
+        Self {
+            url: "about:blank".into(),
+            headless: false,
+            screenshot: None,
+            report: None,
+            control_socket: None,
+            tcp: None,
+            tor: None,
+        }
+    }
+}
+
+/// Compass policy: TCP starts off, Tor starts on, UDP and WebRTC stay off.
+pub fn compass_policy(config: &CompassConfig, options: &LaunchOptions) -> Policy {
+    let mut policy = Policy::compass();
+    policy.tcp = options.tcp.unwrap_or(config.transport.tcp);
+    policy.tor = options.tor.unwrap_or(config.transport.tor);
+    policy.udp = config.transport.udp;
+    policy.webrtc = false;
+    policy.file = config.transport.file;
+    policy.unix = config.transport.unix;
+    policy
+}
+
+/// Open the Compass window and block until it closes.
+pub fn run(config: CompassConfig, options: LaunchOptions) -> anyhow::Result<()> {
+    let policy = compass_policy(&config, &options);
+    let mut browser = BrowserConfig::new(&options.url)
+        .with_title("Compass")
+        .with_size(config.window.width, config.window.height)
+        .with_policy(policy);
+
+    if options.headless || options.screenshot.is_some() {
+        browser = browser.with_headless(true);
+    }
+    if let Some(path) = &options.screenshot {
+        browser = browser.with_screenshot(path);
+    }
+
+    let mut builder = BrowserBuilder::new()
+        .config(browser)
+        .host_chrome(Box::new(CompassChrome::new(options.url.clone())));
+    if let Some(path) = options.control_socket.clone() {
+        builder = builder.control_socket(path);
+    }
+
+    builder
+        .run()
+        .map_err(|error| anyhow::anyhow!("browser failed: {error}"))?;
+
+    let counts = rigging::egress_counts();
+    let title = options
+        .screenshot
+        .as_ref()
+        .and_then(|path| {
+            let title_path = path.with_file_name(format!(
+                "{}.title",
+                path.file_name()
+                    .map(|name| name.to_string_lossy())
+                    .unwrap_or_default()
+            ));
+            std::fs::read_to_string(title_path).ok()
+        })
+        .unwrap_or_default();
+    let line = format!(
+        "tcp={} tor={} unix={} file={} title={} screenshot={}",
+        counts.tcp,
+        counts.tor,
+        counts.unix,
+        counts.file,
+        title.trim().replace(' ', "_"),
+        options
+            .screenshot
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default()
+    );
+    if options.screenshot.is_some() || options.report.is_some() {
+        println!("{line}");
+    }
+    if let Some(report) = options.report {
+        std::fs::write(report, format!("{line}\n"))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::CompassConfig;
+
+    #[test]
+    fn window_starts_with_tcp_off_and_tor_on() {
+        let config = CompassConfig::default();
+        let policy = compass_policy(&config, &LaunchOptions::default());
+        assert!(!policy.tcp);
+        assert!(policy.tor);
+        assert!(!policy.udp);
+        assert!(!policy.webrtc);
+    }
+
+    #[test]
+    fn tcp_flag_turns_tcp_on_and_leaves_tor_on() {
+        let config = CompassConfig::default();
+        let options = LaunchOptions {
+            tcp: Some(true),
+            ..LaunchOptions::default()
+        };
+        let policy = compass_policy(&config, &options);
+        assert!(policy.tcp);
+        assert!(policy.tor);
+    }
+
+    #[test]
+    fn closed_flag_turns_tcp_and_tor_off() {
+        let config = CompassConfig::default();
+        let options = LaunchOptions {
+            tcp: Some(false),
+            tor: Some(false),
+            ..LaunchOptions::default()
+        };
+        let policy = compass_policy(&config, &options);
+        assert!(!policy.tcp);
+        assert!(!policy.tor);
+    }
+}

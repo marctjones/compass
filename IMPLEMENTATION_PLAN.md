@@ -10,7 +10,7 @@ Compass depends on Rigging only. Rigging hosts Servo, owns the parser, policy, H
 
 | Tree | Commit |
 | --- | --- |
-| Compass `main` | pending native URL landing |
+| Compass `main` | `13f494a` |
 | Rigging pin in Compass | `86ca1d7` |
 | Webrender pin in Compass | `01648be` |
 | Rigging `main` | `86ca1d7`, Servo `01648be` |
@@ -48,7 +48,6 @@ The window on this landing:
 
 Still open on Compass:
 
-- Pin current Rigging `86ca1d7` and the matching Webrender revision. Compass #12
 - Remove leftover `src/transport.rs` Direct/Tor mode and Corsair process start. The window policy does not use that module
 - Privacy chrome beyond the TCP switch: tracker list, fingerprint resistance applied in the engine, tabs, bookmarks, Tor identity UI
 - Cookie isolation by egress waits on Rigging #29

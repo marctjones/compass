@@ -10,10 +10,10 @@ Compass depends on Rigging only. Rigging hosts Servo, owns the parser, policy, H
 
 | Tree | Commit |
 | --- | --- |
-| Compass `main` | `94fc35f` |
-| Rigging pin in Compass | `3d470c4` |
+| Compass `main` | `11e7c21` |
+| Rigging pin in Compass | `5b38ba0` |
 | Webrender pin in Compass | `6d634c2` |
-| Rigging `main` | `3d470c4`, Servo `6d634c2` |
+| Rigging `main` | `5b38ba0`, Servo `6d634c2` |
 | Servo fork `develop` | `6d634c2` |
 | Harbor `main` | `acff58c`, Rigging `87c5679` |
 
@@ -48,7 +48,7 @@ The window on this landing:
 - `--webdriver-socket` asks Rigging to serve WebDriver HTTP on that Unix path. `compass-webdriver-bridge` listens on the runner port and forwards to that socket. Ordinary defaults stay unchanged.
 - Rigging honors the runner `HOST_FILE`, so `web-platform.test` resolves with no DNS query. One HTTP testharness file can load with TCP on and the other egresses off for that process.
 - The WebDriver bridge can put a Unix HTTP front in front of local wptserve. One HTTP testharness file can load over that Unix socket with Unix on and TCP, Tor, file, pipe, UDP, and WebRTC off for that process. Page scripts see the standard HTTP URL. The stored URL and Compass chrome keep the socket path.
-- A process can turn pipe on and leave TCP, Tor, Unix, file, UDP, and WebRTC off. Pipe stays off by default. The bridge pipe HTTP front loads one HTTP testharness file with those other egresses off. Page scripts see the standard HTTP URL. The stored URL and Compass chrome keep the pipe pin.
+- A process can turn pipe on and leave TCP, Tor, Unix, file, UDP, and WebRTC off. Pipe stays off by default. The bridge pipe HTTP front is a named pipe. One HTTP testharness file loads with those other egresses off. Page scripts see the standard HTTP URL. The stored URL and Compass chrome keep the pipe pin.
 
 Still open on Compass:
 
@@ -82,7 +82,7 @@ Compass does not use servoshell chrome. The toolbar, tabs, and bookmarks stay in
 
 ### Pin and leftovers
 
-- [x] Depend on Rigging `3d470c4`, with the Webrender pin that tree requires
+- [x] Depend on Rigging `5b38ba0`, with the Webrender pin that tree requires
 - [ ] Delete Direct/Tor `TransportManager` and Corsair supervision from the Compass crate
 - [ ] Drop the unused `default_transport` config once nothing reads it
 
@@ -115,7 +115,7 @@ Hosting `servo::WebView`, the HTTP library client, parser deletion, and connecto
 - WebDriver driver slice: with Compass `--closed`, `GET /status` on the bridge port succeeds, a session starts, `about:blank` navigates, and `execute_script` returns a page value.
 - TCP page run: with `HOST_FILE` set, TCP on, and Tor, Unix, file, pipe, UDP, and WebRTC off for that process, the bridge loads `/testharness_runner.html` and one HTTP testharness file from `http://web-platform.test`. The committed document egress is TCP.
 - Unix page run: with Unix on and TCP, Tor, file, pipe, UDP, and WebRTC off for that process, the bridge Unix front loads `/testharness_runner.html` and one HTTP testharness file. The committed document egress is Unix. Compass opens no TCP. `location.href` is `http://web-platform.test:8000/js/builtins/Math.max.html`.
-- Pipe page run: with pipe on and TCP, Tor, Unix, file, UDP, and WebRTC off for that process, the bridge pipe front loads `/testharness_runner.html` and one HTTP testharness file. The committed document egress is pipe. Compass opens no TCP. `location.href` is `http://web-platform.test:8000/js/builtins/Math.max.html`.
+- Pipe page run: with pipe on and TCP, Tor, Unix, file, UDP, and WebRTC off for that process, the bridge named-pipe front loads `/testharness_runner.html` and one HTTP testharness file. The committed document egress is pipe. Compass opens no TCP. `location.href` is `http://web-platform.test:8000/js/builtins/Math.max.html`. The front is a FIFO (`prw-`, `lsof` TYPE `FIFO`).
 
 ## Contributing
 

@@ -226,4 +226,32 @@ mod tests {
         assert!(defaults.transport.file);
         assert!(defaults.transport.unix);
     }
+
+    #[test]
+    fn process_config_can_leave_only_unix_on() {
+        let config = CompassConfig::from_str(
+            r#"
+            [transport]
+            tcp = false
+            tor = false
+            udp = false
+            file = false
+            unix = true
+            "#,
+        )
+        .unwrap();
+        let policy = compass_policy(&config, &LaunchOptions::default());
+        assert!(!policy.tcp);
+        assert!(!policy.tor);
+        assert!(policy.unix);
+        assert!(!policy.file);
+        assert!(!policy.pipe);
+        assert!(!policy.udp);
+        assert!(!policy.webrtc);
+        let defaults = CompassConfig::default();
+        assert!(!defaults.transport.tcp);
+        assert!(defaults.transport.tor);
+        assert!(defaults.transport.file);
+        assert!(defaults.transport.unix);
+    }
 }

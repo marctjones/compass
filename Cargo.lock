@@ -3412,6 +3412,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "h3"
+version = "0.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f4e2c6a913fc1792a3f22d0e4b6f48378956aec17a6dc5a59b52c2e7138944e"
+dependencies = [
+ "bytes",
+ "fastrand",
+ "futures-util",
+ "http",
+ "pin-project-lite",
+ "tokio",
+]
+
+[[package]]
+name = "h3-quinn"
+version = "0.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41dac2c8d40fbb0c18ba9b0293aad69b61d0de96fbdd0b6b286bd83d9392d0cf"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "h3",
+ "quinn",
+ "tokio-util",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4753,6 +4780,12 @@ checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
 dependencies = [
  "imgref",
 ]
+
+[[package]]
+name = "lru-slab"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "mach2"
@@ -6523,6 +6556,64 @@ dependencies = [
 ]
 
 [[package]]
+name = "quinn"
+version = "0.11.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4051e23e9185c255a7e33ef59cdbca87a22d359052eecd22fc6b901fb37d9d11"
+dependencies = [
+ "bytes",
+ "cfg_aliases",
+ "futures-io",
+ "pin-project-lite",
+ "quinn-proto",
+ "quinn-udp",
+ "rustc-hash",
+ "rustls",
+ "socket2",
+ "thiserror 2.0.28",
+ "tokio",
+ "tracing",
+ "web-time",
+]
+
+[[package]]
+name = "quinn-proto"
+version = "0.11.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
+dependencies = [
+ "aws-lc-rs",
+ "bytes",
+ "getrandom 0.4.4",
+ "lru-slab",
+ "rand 0.10.5",
+ "rand_pcg",
+ "ring",
+ "rustc-hash",
+ "rustls",
+ "rustls-pki-types",
+ "slab",
+ "thiserror 2.0.28",
+ "tinyvec",
+ "tracing",
+ "web-time",
+]
+
+[[package]]
+name = "quinn-udp"
+version = "0.5.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af66907df18639dcf4db56ca65490cabc4b27a97dbadd96f2926cca73298f016"
+dependencies = [
+ "cfg_aliases",
+ "libc",
+ "once_cell",
+ "socket2",
+ "tracing",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6643,6 +6734,15 @@ dependencies = [
  "libc",
  "rand_core 0.10.1",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rand_pcg"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df"
+dependencies = [
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -6946,7 +7046,7 @@ dependencies = [
 [[package]]
 name = "rigging"
 version = "0.2.0"
-source = "git+https://github.com/marctjones/rigging.git?rev=c172810600e18a613926be327233a236ed104d70#c172810600e18a613926be327233a236ed104d70"
+source = "git+https://github.com/marctjones/rigging.git?rev=685c522c376bbf88c5bea2f9b76c7ea9daacd61d#685c522c376bbf88c5bea2f9b76c7ea9daacd61d"
 dependencies = [
  "accesskit",
  "arti-client",
@@ -6962,6 +7062,8 @@ dependencies = [
  "futures",
  "gilrs",
  "glow",
+ "h3",
+ "h3-quinn",
  "headers",
  "http",
  "http-body-util",
@@ -6972,8 +7074,9 @@ dependencies = [
  "keyboard-types",
  "log",
  "mime_guess",
+ "quinn",
  "raw-window-handle",
- "rigging-contract 0.1.0 (git+https://github.com/marctjones/rigging.git?rev=c172810600e18a613926be327233a236ed104d70)",
+ "rigging-contract 0.1.0 (git+https://github.com/marctjones/rigging.git?rev=685c522c376bbf88c5bea2f9b76c7ea9daacd61d)",
  "rustls",
  "rustls-pemfile",
  "rustls-pki-types",
@@ -7005,7 +7108,7 @@ dependencies = [
 [[package]]
 name = "rigging-contract"
 version = "0.1.0"
-source = "git+https://github.com/marctjones/rigging.git?rev=c172810600e18a613926be327233a236ed104d70#c172810600e18a613926be327233a236ed104d70"
+source = "git+https://github.com/marctjones/rigging.git?rev=685c522c376bbf88c5bea2f9b76c7ea9daacd61d#685c522c376bbf88c5bea2f9b76c7ea9daacd61d"
 dependencies = [
  "futures",
  "thiserror 2.0.28",
@@ -7212,6 +7315,7 @@ version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb"
 dependencies = [
+ "web-time",
  "zeroize",
 ]
 

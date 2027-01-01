@@ -14,6 +14,8 @@ if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
     export XDG_RUNTIME_DIR="${TMPDIR:-/tmp}/runtime-${USER:-ubuntu}"
     mkdir -p "$XDG_RUNTIME_DIR"
 fi
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$out/config-home}"
+mkdir -p "$XDG_CONFIG_HOME"
 stdc="$("$CXX" -print-file-name=libstdc++.so)"
 if [ -f "$stdc" ]; then
     stdc_dir="$(cd "$(dirname "$stdc")" && pwd)"
@@ -51,6 +53,9 @@ def counts(path):
     fields = dict(item.split("=", 1) for item in text.split() if "=" in item)
     parsed = {key: int(fields[key]) for key in ("tcp", "tor", "unix", "file")}
     parsed["title"] = fields.get("title", "").replace("_", " ")
+    parsed["chrome"] = fields.get("chrome", "").replace("_", " ")
+    parsed["stored"] = fields.get("stored", "").replace("_", " ")
+    parsed["egress"] = fields.get("egress", "")
     return parsed
 
 def png_ok(path):
@@ -67,10 +72,14 @@ closed = counts(out / "closed.txt")
 
 if tcp_off["tcp"] != 0 or tcp_off["tor"] < 1 or tcp_off["title"] != "Example Domain" or not png_ok(out / "tcp-off-https.png"):
     errors.append(f"TCP-off https failed: {tcp_off}")
+if tcp_off["chrome"] != "https::tor//example.com/" or tcp_off["stored"] != "https://example.com/" or tcp_off["egress"] != "tor":
+    errors.append(f"TCP-off chrome lost the Tor egress: {tcp_off}")
 if onion["tcp"] != 0 or onion["tor"] < 1 or "DuckDuckGo" not in onion["title"] or not png_ok(out / "tcp-off-onion.png"):
     errors.append(f"TCP-off onion failed: {onion}")
 if tcp_on["tcp"] < 1 or tcp_on["title"] != "Example Domain" or not png_ok(out / "tcp-on-https.png"):
     errors.append(f"TCP-on https failed: {tcp_on}")
+if tcp_on["chrome"] != "https::tcp//example.com/" or tcp_on["stored"] != "https://example.com/" or tcp_on["egress"] != "tcp":
+    errors.append(f"TCP-on chrome lost the TCP egress: {tcp_on}")
 if closed["tcp"] != 0 or closed["tor"] != 0 or closed["title"] == "Example Domain":
     errors.append(f"closed load did not fail: {closed}")
 
@@ -204,6 +213,10 @@ off, off_text = wait_page(300, "Example Domain", fetches_tor=1, tcp=0)
 (out / "live-tcp-off.txt").write_text(off_text + "\n")
 if off["fetches_tcp"] != 0:
     errors.append(f"TCP-off load used TCP: {off_text}")
+if "chrome=https::tor//example.com/" not in off_text:
+    errors.append(f"TCP-off chrome lost the Tor egress: {off_text}")
+if "stored=https://example.com/" not in off_text:
+    errors.append(f"TCP-off stored URL was rewritten: {off_text}")
 
 send("tcp on")
 on_status, _, on_status_text = status()
@@ -211,16 +224,30 @@ on_status, _, on_status_text = status()
 if on_status["tcp"] != 1:
     errors.append(f"live TCP on did not stick: {on_status_text}")
 
+# Sticky host is on by default, so example.com stays on Tor after TCP is on.
+send("reset")
+send("navigate https://example.com/")
+stuck, stuck_text = wait_page(300, "Example Domain", fetches_tor=1, tcp=1)
+(out / "live-sticky-tor.txt").write_text(stuck_text + "\n")
+if stuck["fetches_tcp"] != 0:
+    errors.append(f"sticky host moved example.com onto TCP: {stuck_text}")
+if "chrome=https::tor//example.com/" not in stuck_text:
+    errors.append(f"sticky chrome lost the Tor egress: {stuck_text}")
+
+send("sticky off")
 send("reset")
 send("navigate https://example.com/")
 on, on_text = wait_page(180, "Example Domain", fetches_tcp=1, tcp=1)
 (out / "live-tcp-on.txt").write_text(on_text + "\n")
+if "chrome=https::tcp//example.com/" not in on_text:
+    errors.append(f"TCP-on chrome lost the TCP egress: {on_text}")
 
 send("reset")
 send(f"navigate {onion}")
 onion_counts, onion_text = wait_page(300, "DuckDuckGo", fetches_tor=1, tcp=1)
 (out / "live-onion-tcp-on.txt").write_text(onion_text + "\n")
 
+send("sticky on")
 send("tcp off")
 off_status, _, off_status_text = status()
 (out / "live-tcp-off-again-status.txt").write_text(off_status_text + "\n")

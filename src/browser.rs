@@ -22,6 +22,8 @@ pub struct LaunchOptions {
     pub control_socket: Option<PathBuf>,
     pub tcp: Option<bool>,
     pub tor: Option<bool>,
+    pub sticky_host: Option<bool>,
+    pub config_path: Option<PathBuf>,
 }
 
 impl Default for LaunchOptions {
@@ -34,6 +36,8 @@ impl Default for LaunchOptions {
             control_socket: None,
             tcp: None,
             tor: None,
+            sticky_host: None,
+            config_path: None,
         }
     }
 }
@@ -47,6 +51,7 @@ pub fn compass_policy(config: &CompassConfig, options: &LaunchOptions) -> Policy
     policy.webrtc = false;
     policy.file = config.transport.file;
     policy.unix = config.transport.unix;
+    policy.sticky_host = options.sticky_host.unwrap_or(config.transport.sticky_host);
     policy
 }
 
@@ -65,9 +70,14 @@ pub fn run(config: CompassConfig, options: LaunchOptions) -> anyhow::Result<()> 
         browser = browser.with_screenshot(path);
     }
 
-    let mut builder = BrowserBuilder::new()
-        .config(browser)
-        .host_chrome(Box::new(CompassChrome::new(options.url.clone())));
+    let mut builder =
+        BrowserBuilder::new()
+            .config(browser)
+            .host_chrome(Box::new(CompassChrome::with_config(
+                options.url.clone(),
+                config.clone(),
+                options.config_path.clone(),
+            )));
     if let Some(path) = options.control_socket.clone() {
         builder = builder.control_socket(path);
     }
@@ -90,12 +100,28 @@ pub fn run(config: CompassConfig, options: LaunchOptions) -> anyhow::Result<()> 
             std::fs::read_to_string(title_path).ok()
         })
         .unwrap_or_default();
+    let report_load = rigging::committed_load();
+    let egress = report_load
+        .as_ref()
+        .map(|load| load.egress.as_str())
+        .unwrap_or("");
+    let stored = report_load
+        .as_ref()
+        .map(|load| load.stored_url.replace(' ', "_"))
+        .unwrap_or_default();
+    let chrome = report_load
+        .as_ref()
+        .map(|load| load.chrome_url.replace(' ', "_"))
+        .unwrap_or_default();
     let line = format!(
-        "tcp={} tor={} unix={} file={} title={} screenshot={}",
+        "tcp={} tor={} unix={} file={} egress={} chrome={} stored={} title={} screenshot={}",
         counts.tcp,
         counts.tor,
         counts.unix,
         counts.file,
+        egress,
+        chrome,
+        stored,
         title.trim().replace(' ', "_"),
         options
             .screenshot
@@ -125,6 +151,7 @@ mod tests {
         assert!(policy.tor);
         assert!(!policy.udp);
         assert!(!policy.webrtc);
+        assert!(policy.sticky_host);
     }
 
     #[test]
@@ -150,5 +177,18 @@ mod tests {
         let policy = compass_policy(&config, &options);
         assert!(!policy.tcp);
         assert!(!policy.tor);
+        assert!(policy.sticky_host);
+    }
+
+    #[test]
+    fn sticky_host_can_start_off() {
+        let config = CompassConfig::default();
+        let options = LaunchOptions {
+            sticky_host: Some(false),
+            ..LaunchOptions::default()
+        };
+        let policy = compass_policy(&config, &options);
+        assert!(!policy.sticky_host);
+        assert!(!policy.tcp);
     }
 }

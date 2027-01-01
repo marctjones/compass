@@ -77,8 +77,9 @@ doh_server = "https://cloudflare-dns.com/dns-query"
 ### Running
 
 `compass` opens a window with TCP off. Ordinary pages leave through Tor.
-The toolbar has Back, Reload, the URL bar, and a TCP switch that changes the
-open window.
+The toolbar has Back, Reload, the URL bar, a TCP switch, sticky host, and
+view-source. The address bar, link hover, and view-source show the egress
+actually used. Sticky host starts on.
 
 ```bash
 # Open the Compass window with TCP off

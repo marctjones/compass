@@ -34,6 +34,10 @@ struct Cli {
     #[arg(long)]
     closed: bool,
 
+    /// Start with sticky host off
+    #[arg(long)]
+    sticky_off: bool,
+
     /// Run without a visible window
     #[arg(long)]
     headless: bool,
@@ -53,9 +57,13 @@ struct Cli {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let config = match cli.config {
+    let config_path = cli
+        .config
+        .clone()
+        .unwrap_or_else(CompassConfig::default_path);
+    let config = match &cli.config {
         Some(path) => CompassConfig::load(path)?,
-        None => CompassConfig::load_or_default(CompassConfig::default_path())?,
+        None => CompassConfig::load_or_default(&config_path)?,
     };
 
     if cli.status {
@@ -78,6 +86,8 @@ fn main() -> anyhow::Result<()> {
             None
         },
         tor: if cli.closed { Some(false) } else { None },
+        sticky_host: if cli.sticky_off { Some(false) } else { None },
+        config_path: Some(config_path),
     };
     run(config, options)
 }

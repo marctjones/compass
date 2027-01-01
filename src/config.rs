@@ -65,6 +65,10 @@ pub struct TransportConfig {
     /// Unix socket loads stay available.
     #[serde(default = "default_true")]
     pub unix: bool,
+
+    /// Keep a host on the egress first used for that host. On by default.
+    #[serde(default = "default_true")]
+    pub sticky_host: bool,
 }
 
 impl Default for TransportConfig {
@@ -75,6 +79,7 @@ impl Default for TransportConfig {
             udp: false,
             file: true,
             unix: true,
+            sticky_host: true,
         }
     }
 }
@@ -109,6 +114,16 @@ impl CompassConfig {
         } else {
             Ok(Self::default())
         }
+    }
+
+    /// Write this configuration to `path`, creating the parent directory.
+    pub fn save<P: AsRef<std::path::Path>>(&self, path: P) -> anyhow::Result<()> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, toml::to_string_pretty(self)?)?;
+        Ok(())
     }
 }
 
@@ -311,6 +326,7 @@ mod tests {
         assert!(!config.transport.tcp);
         assert!(config.transport.tor);
         assert!(!config.transport.udp);
+        assert!(config.transport.sticky_host);
     }
 
     #[test]
@@ -333,6 +349,19 @@ mod tests {
         assert!(config.tor.enabled);
         assert_eq!(config.tor.corsair_socket, "/tmp/my-corsair.sock");
         assert_eq!(config.window.width, 1920);
+    }
+
+    #[test]
+    fn missing_sticky_host_defaults_on() {
+        let config = CompassConfig::from_str(
+            r#"
+            [transport]
+            tcp = false
+            tor = true
+            "#,
+        )
+        .unwrap();
+        assert!(config.transport.sticky_host);
     }
 
     #[test]

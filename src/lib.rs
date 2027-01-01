@@ -44,6 +44,7 @@ pub mod browser;
 pub mod chrome;
 pub mod config;
 pub mod privacy;
+pub mod source;
 pub mod transport;
 
 pub use config::CompassConfig;

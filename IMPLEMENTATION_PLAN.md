@@ -10,14 +10,14 @@ Compass depends on Rigging only. Rigging hosts Servo, owns the parser, policy, H
 
 | Tree | Commit |
 | --- | --- |
-| Compass `main` | `840cb1f` |
-| Rigging pin in Compass | `ee880af` |
-| Webrender pin in Compass | `5d6e64e` |
-| Rigging `main` | `700dff8`, Servo `acbcc0c3` |
-| Servo fork `develop` | `acbcc0c3` |
+| Compass `main` | pending native URL landing |
+| Rigging pin in Compass | `86ca1d7` |
+| Webrender pin in Compass | `01648be` |
+| Rigging `main` | `86ca1d7`, Servo `01648be` |
+| Servo fork `develop` | `01648be` |
 | Harbor `main` | `acff58c`, Rigging `87c5679` |
 
-Compass and Harbor are behind current Rigging. Bump those pins before treating the products as current.
+Harbor is behind current Rigging. Bump that pin before treating Harbor as current.
 
 ## Architecture review, 31 Dec 2026
 
@@ -35,18 +35,20 @@ Upstream Servo `WebViewDelegate::load_web_resource` and `NetworkManager` are not
 
 ## Current status
 
-The MVP window works on Compass `main` at `840cb1f`:
+The window on this landing:
 
-- `compass` opens a headed window with Back, Reload, a URL bar, and a TCP switch
+- `compass` opens a headed window with Back, Reload, a URL bar, a TCP switch, sticky host, and view-source
+- The address bar, link hover, and view-source show the egress actually used
+- Sticky host starts on. A host stays on the egress first used for that host
 - TCP starts off. Ordinary HTTP and HTTPS leave through Tor. `.onion` stays on Tor when TCP is on
-- `--tcp` starts with TCP on. `--closed` turns TCP and Tor off
+- `--tcp` starts with TCP on. `--closed` turns TCP and Tor off. `--sticky-off` starts with sticky host off
 - `--status` prints privacy defaults
 - UDP and WebRTC stay off
 - Compass depends on Rigging and does not start Corsair for the page load
 
 Still open on Compass:
 
-- Pin current Rigging `700dff8` and the matching Webrender revision. Compass #12
+- Pin current Rigging `86ca1d7` and the matching Webrender revision. Compass #12
 - Remove leftover `src/transport.rs` Direct/Tor mode and Corsair process start. The window policy does not use that module
 - Privacy chrome beyond the TCP switch: tracker list, fingerprint resistance applied in the engine, tabs, bookmarks, Tor identity UI
 - Cookie isolation by egress waits on Rigging #29
@@ -77,7 +79,7 @@ Compass does not use servoshell chrome. The toolbar, tabs, and bookmarks stay in
 
 ### Pin and leftovers
 
-- [ ] Depend on Rigging `700dff8` or later, with the Webrender pin that tree requires
+- [x] Depend on Rigging `86ca1d7`, with the Webrender pin that tree requires
 - [ ] Delete Direct/Tor `TransportManager` and Corsair supervision from the Compass crate
 - [ ] Drop the unused `default_transport` config once nothing reads it
 

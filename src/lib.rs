@@ -46,5 +46,6 @@ pub mod config;
 pub mod privacy;
 pub mod source;
 pub mod transport;
+pub mod wpt_bridge;
 
 pub use config::CompassConfig;

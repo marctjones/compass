@@ -20,6 +20,7 @@ pub struct LaunchOptions {
     pub screenshot: Option<PathBuf>,
     pub report: Option<PathBuf>,
     pub control_socket: Option<PathBuf>,
+    pub webdriver_socket: Option<PathBuf>,
     pub tcp: Option<bool>,
     pub tor: Option<bool>,
     pub sticky_host: Option<bool>,
@@ -34,6 +35,7 @@ impl Default for LaunchOptions {
             screenshot: None,
             report: None,
             control_socket: None,
+            webdriver_socket: None,
             tcp: None,
             tor: None,
             sticky_host: None,
@@ -68,6 +70,9 @@ pub fn run(config: CompassConfig, options: LaunchOptions) -> anyhow::Result<()> 
     }
     if let Some(path) = &options.screenshot {
         browser = browser.with_screenshot(path);
+    }
+    if let Some(path) = &options.webdriver_socket {
+        browser = browser.with_webdriver_socket(path);
     }
 
     let mut builder =

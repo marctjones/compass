@@ -53,6 +53,10 @@ struct Cli {
     /// Live control socket for an open window
     #[arg(long, value_name = "PATH")]
     control_socket: Option<PathBuf>,
+
+    /// Unix socket path where Rigging serves WebDriver HTTP
+    #[arg(long, value_name = "PATH")]
+    webdriver_socket: Option<PathBuf>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -78,6 +82,7 @@ fn main() -> anyhow::Result<()> {
         screenshot: cli.screenshot,
         report: cli.report,
         control_socket: cli.control_socket,
+        webdriver_socket: cli.webdriver_socket,
         tcp: if cli.closed {
             Some(false)
         } else if cli.tcp {

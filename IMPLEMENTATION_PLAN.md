@@ -10,7 +10,7 @@ Compass depends on Rigging only. Rigging hosts Servo, owns the parser, policy, H
 
 | Tree | Commit |
 | --- | --- |
-| Compass `main` | `913ce62` |
+| Compass `main` | `94fc35f` |
 | Rigging pin in Compass | `3d470c4` |
 | Webrender pin in Compass | `6d634c2` |
 | Rigging `main` | `3d470c4`, Servo `6d634c2` |

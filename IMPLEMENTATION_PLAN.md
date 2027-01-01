@@ -10,10 +10,10 @@ Compass depends on Rigging only. Rigging hosts Servo, owns the parser, policy, H
 
 | Tree | Commit |
 | --- | --- |
-| Compass `main` | `a5aa3ae` |
-| Rigging pin in Compass | `b10fa00` |
+| Compass `main` | `5986914` |
+| Rigging pin in Compass | `aff4442` |
 | Webrender pin in Compass | `05b272d` |
-| Rigging `main` | `b10fa00`, Servo `05b272d` |
+| Rigging `main` | `aff4442`, Servo `05b272d` |
 | Servo fork `develop` | `05b272d` |
 | Harbor `main` | `acff58c`, Rigging `87c5679` |
 
@@ -46,6 +46,7 @@ The window on this landing:
 - UDP and WebRTC stay off
 - Compass depends on Rigging and does not start Corsair for the page load
 - `--webdriver-socket` asks Rigging to serve WebDriver HTTP on that Unix path. `compass-webdriver-bridge` listens on the runner port and forwards to that socket. Ordinary defaults stay unchanged.
+- Rigging honors the runner `HOST_FILE`, so `web-platform.test` resolves with no DNS query. One HTTP testharness file can load with TCP on and the other egresses off for that process.
 
 Still open on Compass:
 
@@ -79,7 +80,7 @@ Compass does not use servoshell chrome. The toolbar, tabs, and bookmarks stay in
 
 ### Pin and leftovers
 
-- [x] Depend on Rigging `b10fa00`, with the Webrender pin that tree requires
+- [x] Depend on Rigging `aff4442`, with the Webrender pin that tree requires
 - [ ] Delete Direct/Tor `TransportManager` and Corsair supervision from the Compass crate
 - [ ] Drop the unused `default_transport` config once nothing reads it
 
@@ -109,7 +110,8 @@ Hosting `servo::WebView`, the HTTP library client, parser deletion, and connecto
 - TCP on paints the same clearnet URL over TCP. `.onion` stays on Tor
 - TCP and Tor both off makes an ordinary public page fail
 - After the pin bump, repeat those checks on the new Rigging revision
-- WebDriver driver slice: with Compass `--closed`, `GET /status` on the bridge port succeeds, a session starts, `about:blank` navigates, and `execute_script` returns a page value. The TCP page run is next and needs Rigging to honor `HOST_FILE`.
+- WebDriver driver slice: with Compass `--closed`, `GET /status` on the bridge port succeeds, a session starts, `about:blank` navigates, and `execute_script` returns a page value.
+- TCP page run: with `HOST_FILE` set, TCP on, and Tor, Unix, file, pipe, UDP, and WebRTC off for that process, the bridge loads `/testharness_runner.html` and one HTTP testharness file from `http://web-platform.test`. The committed document egress is TCP. The Unix page slice is next.
 
 ## Contributing
 

@@ -10,11 +10,11 @@ Compass depends on Rigging only. Rigging hosts Servo, owns the parser, policy, H
 
 | Tree | Commit |
 | --- | --- |
-| Compass `main` | `031c7a1` |
-| Rigging pin in Compass | `86ca1d7` |
-| Webrender pin in Compass | `01648be` |
-| Rigging `main` | `86ca1d7`, Servo `01648be` |
-| Servo fork `develop` | `01648be` |
+| Compass `main` | `a5aa3ae` |
+| Rigging pin in Compass | `b10fa00` |
+| Webrender pin in Compass | `05b272d` |
+| Rigging `main` | `b10fa00`, Servo `05b272d` |
+| Servo fork `develop` | `05b272d` |
 | Harbor `main` | `acff58c`, Rigging `87c5679` |
 
 Harbor is behind current Rigging. Bump that pin before treating Harbor as current.
@@ -45,6 +45,7 @@ The window on this landing:
 - `--status` prints privacy defaults
 - UDP and WebRTC stay off
 - Compass depends on Rigging and does not start Corsair for the page load
+- `--webdriver-socket` asks Rigging to serve WebDriver HTTP on that Unix path. `compass-webdriver-bridge` listens on the runner port and forwards to that socket. Ordinary defaults stay unchanged.
 
 Still open on Compass:
 
@@ -78,7 +79,7 @@ Compass does not use servoshell chrome. The toolbar, tabs, and bookmarks stay in
 
 ### Pin and leftovers
 
-- [x] Depend on Rigging `86ca1d7`, with the Webrender pin that tree requires
+- [x] Depend on Rigging `b10fa00`, with the Webrender pin that tree requires
 - [ ] Delete Direct/Tor `TransportManager` and Corsair supervision from the Compass crate
 - [ ] Drop the unused `default_transport` config once nothing reads it
 
@@ -108,6 +109,7 @@ Hosting `servo::WebView`, the HTTP library client, parser deletion, and connecto
 - TCP on paints the same clearnet URL over TCP. `.onion` stays on Tor
 - TCP and Tor both off makes an ordinary public page fail
 - After the pin bump, repeat those checks on the new Rigging revision
+- WebDriver driver slice: with Compass `--closed`, `GET /status` on the bridge port succeeds, a session starts, `about:blank` navigates, and `execute_script` returns a page value. The TCP page run is next and needs Rigging to honor `HOST_FILE`.
 
 ## Contributing
 

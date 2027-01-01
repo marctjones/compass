@@ -119,11 +119,13 @@ pub fn run(config: CompassConfig, options: LaunchOptions) -> anyhow::Result<()> 
         .map(|load| load.chrome_url.replace(' ', "_"))
         .unwrap_or_default();
     let line = format!(
-        "tcp={} tor={} unix={} file={} egress={} chrome={} stored={} title={} screenshot={}",
+        "tcp={} tor={} unix={} file={} pipe={} udp={} egress={} chrome={} stored={} title={} screenshot={}",
         counts.tcp,
         counts.tor,
         counts.unix,
         counts.file,
+        counts.pipe,
+        counts.udp,
         egress,
         chrome,
         stored,
@@ -195,5 +197,33 @@ mod tests {
         let policy = compass_policy(&config, &options);
         assert!(!policy.sticky_host);
         assert!(!policy.tcp);
+    }
+
+    #[test]
+    fn process_config_can_leave_only_tcp_on() {
+        let config = CompassConfig::from_str(
+            r#"
+            [transport]
+            tcp = true
+            tor = false
+            udp = false
+            file = false
+            unix = false
+            "#,
+        )
+        .unwrap();
+        let policy = compass_policy(&config, &LaunchOptions::default());
+        assert!(policy.tcp);
+        assert!(!policy.tor);
+        assert!(!policy.unix);
+        assert!(!policy.file);
+        assert!(!policy.pipe);
+        assert!(!policy.udp);
+        assert!(!policy.webrtc);
+        let defaults = CompassConfig::default();
+        assert!(!defaults.transport.tcp);
+        assert!(defaults.transport.tor);
+        assert!(defaults.transport.file);
+        assert!(defaults.transport.unix);
     }
 }

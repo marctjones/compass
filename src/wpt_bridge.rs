@@ -24,6 +24,8 @@ pub struct BridgeLaunch {
     pub headless: bool,
     pub closed: bool,
     pub tcp: bool,
+    pub config: Option<PathBuf>,
+    pub report: Option<PathBuf>,
     pub url: String,
 }
 
@@ -36,6 +38,8 @@ impl Default for BridgeLaunch {
             headless: true,
             closed: false,
             tcp: false,
+            config: None,
+            report: None,
             url: "about:blank".into(),
         }
     }
@@ -117,6 +121,28 @@ where
         if arg == "--tcp" {
             // Forwarded only when the caller asks. The bridge never adds this.
             launch.tcp = true;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--config=") {
+            launch.config = Some(PathBuf::from(value));
+            continue;
+        }
+        if arg == "--config" {
+            let value = args
+                .next()
+                .ok_or_else(|| "--config needs a path".to_string())?;
+            launch.config = Some(PathBuf::from(value.as_ref()));
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--report=") {
+            launch.report = Some(PathBuf::from(value));
+            continue;
+        }
+        if arg == "--report" {
+            let value = args
+                .next()
+                .ok_or_else(|| "--report needs a path".to_string())?;
+            launch.report = Some(PathBuf::from(value.as_ref()));
             continue;
         }
         if arg == "--hard-fail"
@@ -228,6 +254,12 @@ fn start_compass(launch: &BridgeLaunch) -> io::Result<Child> {
     if launch.tcp {
         command.arg("--tcp");
     }
+    if let Some(path) = &launch.config {
+        command.arg("--config").arg(path);
+    }
+    if let Some(path) = &launch.report {
+        command.arg("--report").arg(path);
+    }
     command.spawn()
 }
 
@@ -321,5 +353,29 @@ mod tests {
         let launch = parse_bridge_args(["bridge", "--webdriver=7000", "--closed"]).unwrap();
         assert!(!launch.tcp);
         assert!(launch.closed);
+        assert!(launch.config.is_none());
+        assert!(launch.report.is_none());
+    }
+
+    #[test]
+    fn forwards_config_and_report_for_one_process() {
+        let launch = parse_bridge_args([
+            "bridge",
+            "--webdriver=9515",
+            "--config",
+            "/tmp/compass-tcp.toml",
+            "--report=/tmp/compass-tcp.report",
+        ])
+        .unwrap();
+        assert_eq!(
+            launch.config.as_deref(),
+            Some(std::path::Path::new("/tmp/compass-tcp.toml"))
+        );
+        assert_eq!(
+            launch.report.as_deref(),
+            Some(std::path::Path::new("/tmp/compass-tcp.report"))
+        );
+        assert!(!launch.tcp);
+        assert!(!launch.closed);
     }
 }

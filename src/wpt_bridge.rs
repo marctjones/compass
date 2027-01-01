@@ -320,6 +320,8 @@ fn wpt_front_path(launch: &BridgeLaunch) -> Option<(PathBuf, &'static str)> {
 /// Bind the pipe HTTP front and forward browser HTTP to local wptserve.
 ///
 /// The front is a named pipe (FIFO). One request is served at a time.
+/// The Host header names the wptserve port. `port` is the fallback when Host
+/// omits a port.
 pub fn start_wpt_pipe_front(pipe: &Path, port: u16) -> io::Result<()> {
     let _ = std::fs::remove_file(pipe);
     let status = Command::new("mkfifo").arg(pipe).status()?;
@@ -361,7 +363,8 @@ fn serve_pipe_http(pipe: &Path, port: u16) -> io::Result<()> {
     }
 }
 
-fn forward_pipe_http_to_wptserve(request: &[u8], port: u16) -> io::Result<Vec<u8>> {
+fn forward_pipe_http_to_wptserve(request: &[u8], fallback_port: u16) -> io::Result<Vec<u8>> {
+    let port = host_port_from_request(request, fallback_port);
     let mut tcp = TcpStream::connect(("127.0.0.1", port))?;
     tcp.write_all(request)?;
     tcp.flush()?;
@@ -372,6 +375,9 @@ fn forward_pipe_http_to_wptserve(request: &[u8], port: u16) -> io::Result<Vec<u8
 }
 
 /// Bind the Unix HTTP front and forward browser HTTP to local wptserve.
+///
+/// The Host header names the wptserve port. `port` is the fallback when Host
+/// omits a port.
 pub fn start_wpt_unix_front(socket: &Path, port: u16) -> io::Result<()> {
     let _ = std::fs::remove_file(socket);
     let listener = UnixListener::bind(socket)?;
@@ -396,12 +402,29 @@ pub fn start_wpt_unix_front(socket: &Path, port: u16) -> io::Result<()> {
     Ok(())
 }
 
-fn forward_unix_http_to_wptserve(unix: UnixStream, port: u16) -> io::Result<()> {
+fn forward_unix_http_to_wptserve(mut unix: UnixStream, fallback_port: u16) -> io::Result<()> {
+    let mut pending = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while find_header_end(&pending).is_none() {
+        let read = unix.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        pending.extend_from_slice(&chunk[..read]);
+        if pending.len() > 1024 * 1024 {
+            break;
+        }
+    }
+    let port = host_port_from_request(&pending, fallback_port);
     let tcp = TcpStream::connect(("127.0.0.1", port))?;
     let mut unix_read = unix.try_clone()?;
     let mut unix_write = unix;
     let mut tcp_read = tcp.try_clone()?;
     let mut tcp_write = tcp;
+    if !pending.is_empty() {
+        tcp_write.write_all(&pending)?;
+        tcp_write.flush()?;
+    }
     let uplink = thread::spawn(move || {
         copy_bytes(&mut unix_read, &mut tcp_write)?;
         tcp_write.shutdown(Shutdown::Write)?;
@@ -415,17 +438,21 @@ fn forward_unix_http_to_wptserve(unix: UnixStream, port: u16) -> io::Result<()> 
     Ok(())
 }
 
-/// Rewrite a stock WPT HTTP navigate onto the Unix socket that names the test host.
+/// Rewrite a stock WPT HTTP or HTTPS navigate onto the Unix socket that names the test host.
+///
+/// `port` is used only when the stock URL omits a port.
 pub fn rewrite_wpt_navigate(url: &str, socket: &Path, port: u16) -> String {
     rewrite_wpt_navigate_on(url, socket, port, "unix")
 }
 
-/// Rewrite a stock WPT HTTP navigate onto the named pipe that names the test host.
+/// Rewrite a stock WPT HTTP or HTTPS navigate onto the named pipe that names the test host.
+///
+/// `port` is used only when the stock URL omits a port.
 pub fn rewrite_wpt_navigate_pipe(url: &str, pipe: &Path, port: u16) -> String {
     rewrite_wpt_navigate_on(url, pipe, port, "pipe")
 }
 
-fn rewrite_wpt_navigate_on(url: &str, endpoint: &Path, port: u16, egress: &str) -> String {
+fn rewrite_wpt_navigate_on(url: &str, endpoint: &Path, fallback_port: u16, egress: &str) -> String {
     if url.starts_with("http::unix//")
         || url.starts_with("https::unix//")
         || url.starts_with("http::pipe//")
@@ -433,14 +460,18 @@ fn rewrite_wpt_navigate_on(url: &str, endpoint: &Path, port: u16, egress: &str) 
     {
         return url.to_string();
     }
-    let Some(rest) = url.strip_prefix("http://") else {
+    let (scheme, rest) = if let Some(rest) = url.strip_prefix("https://") {
+        ("https", rest)
+    } else if let Some(rest) = url.strip_prefix("http://") {
+        ("http", rest)
+    } else {
         return url.to_string();
     };
     let (hostport, path) = match rest.split_once('/') {
         Some((hostport, path)) => (hostport, format!("/{path}")),
         None => (rest, "/".to_string()),
     };
-    let host = hostport.split(':').next().unwrap_or(hostport);
+    let (host, port) = split_host_port(hostport, fallback_port);
     if !is_wpt_host(host) {
         return url.to_string();
     }
@@ -450,7 +481,33 @@ fn rewrite_wpt_navigate_on(url: &str, endpoint: &Path, port: u16, egress: &str) 
     } else {
         format!("/{endpoint}")
     };
-    format!("http::{egress}//{host}:{port}{endpoint}{path}")
+    format!("{scheme}::{egress}//{host}:{port}{endpoint}{path}")
+}
+
+fn split_host_port(hostport: &str, fallback_port: u16) -> (&str, u16) {
+    if let Some((host, port)) = hostport.rsplit_once(':') {
+        if !host.is_empty() && !host.contains(']') {
+            if let Ok(port) = port.parse() {
+                return (host, port);
+            }
+        }
+    }
+    (hostport, fallback_port)
+}
+
+fn host_port_from_request(request: &[u8], fallback_port: u16) -> u16 {
+    let header_end = find_header_end(request).unwrap_or(request.len());
+    let headers = String::from_utf8_lossy(&request[..header_end]);
+    for line in headers.lines() {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("host") {
+            let (_, port) = split_host_port(value.trim(), fallback_port);
+            return port;
+        }
+    }
+    fallback_port
 }
 
 fn is_wpt_host(host: &str) -> bool {
@@ -518,42 +575,129 @@ fn find_header_end(bytes: &[u8]) -> Option<usize> {
         .map(|index| index + 4)
 }
 
-fn read_http_request(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 1024];
-    loop {
-        let read = stream.read(&mut chunk)?;
-        if read == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..read]);
-        if let Some(header_end) = find_header_end(&buf) {
-            let headers = String::from_utf8_lossy(&buf[..header_end]);
-            let content_length = headers
-                .lines()
-                .find_map(|line| {
-                    let (name, value) = line.split_once(':')?;
-                    if name.eq_ignore_ascii_case("content-length") {
-                        value.trim().parse::<usize>().ok()
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(0);
-            while buf.len() < header_end + content_length {
-                let read = stream.read(&mut chunk)?;
-                if read == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&chunk[..read]);
-            }
-            break;
-        }
-        if buf.len() > 1024 * 1024 {
-            break;
+struct BufferedConn<R> {
+    reader: R,
+    pending: Vec<u8>,
+}
+
+impl<R: Read> BufferedConn<R> {
+    fn new(reader: R) -> Self {
+        Self {
+            reader,
+            pending: Vec::new(),
         }
     }
-    Ok(buf)
+
+    fn read_http_message(&mut self) -> io::Result<Vec<u8>> {
+        loop {
+            if let Some(total) = http_message_len(&self.pending)? {
+                let message = self.pending[..total].to_vec();
+                self.pending.drain(..total);
+                return Ok(message);
+            }
+            let mut chunk = [0u8; 4096];
+            let read = self.reader.read(&mut chunk)?;
+            if read == 0 {
+                if self.pending.is_empty() {
+                    return Ok(Vec::new());
+                }
+                return Ok(std::mem::take(&mut self.pending));
+            }
+            self.pending.extend_from_slice(&chunk[..read]);
+            if self.pending.len() > 8 * 1024 * 1024 {
+                return Err(io::Error::other("HTTP message too large"));
+            }
+        }
+    }
+}
+
+fn http_message_len(buf: &[u8]) -> io::Result<Option<usize>> {
+    let Some(header_end) = find_header_end(buf) else {
+        return Ok(None);
+    };
+    let headers = String::from_utf8_lossy(&buf[..header_end]);
+    if transfer_encoding_chunked(&headers) {
+        return chunked_message_len(buf, header_end);
+    }
+    let content_length = content_length_of(&headers).unwrap_or(0);
+    let total = header_end.saturating_add(content_length);
+    if buf.len() < total {
+        Ok(None)
+    } else {
+        Ok(Some(total))
+    }
+}
+
+fn content_length_of(headers: &str) -> Option<usize> {
+    headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if name.eq_ignore_ascii_case("content-length") {
+            value.trim().parse::<usize>().ok()
+        } else {
+            None
+        }
+    })
+}
+
+fn transfer_encoding_chunked(headers: &str) -> bool {
+    headers.lines().any(|line| {
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        name.eq_ignore_ascii_case("transfer-encoding")
+            && value.to_ascii_lowercase().contains("chunked")
+    })
+}
+
+fn chunked_message_len(buf: &[u8], mut pos: usize) -> io::Result<Option<usize>> {
+    loop {
+        let Some(rel) = buf[pos..].windows(2).position(|window| window == b"\r\n") else {
+            return Ok(None);
+        };
+        let line = std::str::from_utf8(&buf[pos..pos + rel]).unwrap_or("");
+        let size_text = line.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(size_text, 16)
+            .map_err(|_| io::Error::other("invalid chunked HTTP size"))?;
+        pos += rel + 2;
+        if size == 0 {
+            if buf.len() < pos + 2 {
+                return Ok(None);
+            }
+            if buf[pos..].starts_with(b"\r\n") {
+                return Ok(Some(pos + 2));
+            }
+            let Some(trailer_end) = find_header_end(&buf[pos..]) else {
+                return Ok(None);
+            };
+            return Ok(Some(pos + trailer_end));
+        }
+        let chunk_end = pos.saturating_add(size).saturating_add(2);
+        if buf.len() < chunk_end {
+            return Ok(None);
+        }
+        pos = chunk_end;
+    }
+}
+
+fn copy_rewritten_http_requests(
+    reader: &mut TcpStream,
+    writer: &mut UnixStream,
+    endpoint: &Path,
+    wpt_port: u16,
+    egress: &str,
+) -> io::Result<()> {
+    let mut conn = BufferedConn::new(reader);
+    loop {
+        let request = conn.read_http_message()?;
+        if request.is_empty() {
+            break;
+        }
+        let request = rewrite_navigate_request(&request, endpoint, wpt_port, egress);
+        writer.write_all(&request)?;
+        writer.flush()?;
+    }
+    writer.shutdown(Shutdown::Write)?;
+    Ok(())
 }
 
 fn start_compass(launch: &BridgeLaunch) -> io::Result<Child> {
@@ -599,24 +743,32 @@ fn wait_for_unix(path: &Path, timeout: Duration) -> io::Result<()> {
 }
 
 fn forward_connection(
-    mut tcp: TcpStream,
+    tcp: TcpStream,
     socket: &Path,
     wpt_front: Option<(&Path, &str)>,
     wpt_port: u16,
 ) -> io::Result<()> {
-    let mut unix = UnixStream::connect(socket)?;
-    if let Some((endpoint, egress)) = wpt_front {
-        let request = read_http_request(&mut tcp)?;
-        let request = rewrite_navigate_request(&request, endpoint, wpt_port, egress);
-        unix.write_all(&request)?;
-        unix.flush()?;
-    }
+    let unix = UnixStream::connect(socket)?;
     let mut tcp_read = tcp.try_clone()?;
     let mut tcp_write = tcp;
     let mut unix_read = unix.try_clone()?;
     let mut unix_write = unix;
 
-    let uplink = thread::spawn(move || copy_tcp_to_unix(&mut tcp_read, &mut unix_write));
+    let uplink = if let Some((endpoint, egress)) = wpt_front {
+        let endpoint = endpoint.to_path_buf();
+        let egress = egress.to_string();
+        thread::spawn(move || {
+            copy_rewritten_http_requests(
+                &mut tcp_read,
+                &mut unix_write,
+                &endpoint,
+                wpt_port,
+                &egress,
+            )
+        })
+    } else {
+        thread::spawn(move || copy_tcp_to_unix(&mut tcp_read, &mut unix_write))
+    };
     let downlink = copy_unix_to_tcp(&mut unix_read, &mut tcp_write);
     match uplink.join() {
         Ok(Ok(())) | Ok(Err(_)) | Err(_) => {}
@@ -793,6 +945,37 @@ mod tests {
     }
 
     #[test]
+    fn rewrites_https_and_http2_navigates_keeping_the_real_port() {
+        let https = rewrite_wpt_navigate(
+            "https://web-platform.test:8443/FileAPI/BlobURL/cross-partition-navigation.https.html",
+            std::path::Path::new("/tmp/compass-wpt.sock"),
+            8000,
+        );
+        assert_eq!(
+            https,
+            "https::unix//web-platform.test:8443/tmp/compass-wpt.sock/FileAPI/BlobURL/cross-partition-navigation.https.html"
+        );
+        let http2 = rewrite_wpt_navigate_pipe(
+            "https://web-platform.test:9000/fetch/api/basic/status.h2.any.html",
+            std::path::Path::new("/tmp/compass-wpt.pipe"),
+            8000,
+        );
+        assert_eq!(
+            http2,
+            "https::pipe//web-platform.test:9000/tmp/compass-wpt.pipe/fetch/api/basic/status.h2.any.html"
+        );
+        let alternate = rewrite_wpt_navigate(
+            "http://www.web-platform.test:8001/common/blank.html",
+            std::path::Path::new("/tmp/compass-wpt.sock"),
+            8000,
+        );
+        assert_eq!(
+            alternate,
+            "http::unix//www.web-platform.test:8001/tmp/compass-wpt.sock/common/blank.html"
+        );
+    }
+
+    #[test]
     fn rewrites_webdriver_navigate_body() {
         let request = b"POST /session/abc/url HTTP/1.1\r\nContent-Length: 63\r\n\r\n{\"url\":\"http://web-platform.test:8000/testharness_runner.html\"}";
         let rewritten = rewrite_navigate_request(
@@ -821,7 +1004,7 @@ mod tests {
             assert!(request.starts_with("GET /js/builtins/Math.max.html "));
             assert!(request
                 .to_ascii_lowercase()
-                .contains("host: web-platform.test:8000"));
+                .contains(&format!("host: web-platform.test:{port}")));
             let body = b"ok";
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -843,7 +1026,12 @@ mod tests {
             }
         };
         client
-            .write_all(b"GET /js/builtins/Math.max.html HTTP/1.1\r\nHost: web-platform.test:8000\r\nConnection: close\r\n\r\n")
+            .write_all(
+                format!(
+                    "GET /js/builtins/Math.max.html HTTP/1.1\r\nHost: web-platform.test:{port}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
             .unwrap();
         let mut response = Vec::new();
         client.read_to_end(&mut response).unwrap();
@@ -867,7 +1055,7 @@ mod tests {
             assert!(request.starts_with("GET /js/builtins/Math.max.html "));
             assert!(request
                 .to_ascii_lowercase()
-                .contains("host: web-platform.test:8000"));
+                .contains(&format!("host: web-platform.test:{port}")));
             let body = b"ok";
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -897,7 +1085,12 @@ mod tests {
         );
         let mut writer = OpenOptions::new().write(true).open(&pipe).unwrap();
         writer
-            .write_all(b"GET /js/builtins/Math.max.html HTTP/1.1\r\nHost: web-platform.test:8000\r\nConnection: close\r\n\r\n")
+            .write_all(
+                format!(
+                    "GET /js/builtins/Math.max.html HTTP/1.1\r\nHost: web-platform.test:{port}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
             .unwrap();
         drop(writer);
         let mut reader = OpenOptions::new().read(true).open(&pipe).unwrap();
@@ -908,5 +1101,154 @@ mod tests {
         assert!(text.ends_with("ok"), "{text}");
         server.join().unwrap();
         let _ = std::fs::remove_file(&pipe);
+    }
+
+    #[test]
+    fn pipe_front_forwards_to_the_host_port() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 512];
+            let read = stream.read(&mut buf).unwrap();
+            let request = String::from_utf8_lossy(&buf[..read]);
+            assert!(request.starts_with("GET /fetch/api/basic/status.h2.any.html "));
+            let body = b"h2";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.write_all(body).unwrap();
+        });
+        let pipe = std::env::temp_dir().join(format!(
+            "compass-wpt-front-port-{}.pipe",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&pipe);
+        start_wpt_pipe_front(&pipe, 8000).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if pipe.exists()
+                && std::fs::metadata(&pipe)
+                    .map(|metadata| metadata.file_type().is_fifo())
+                    .unwrap_or(false)
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let mut writer = OpenOptions::new().write(true).open(&pipe).unwrap();
+        writer
+            .write_all(
+                format!(
+                    "GET /fetch/api/basic/status.h2.any.html HTTP/1.1\r\nHost: web-platform.test:{port}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        drop(writer);
+        let mut reader = OpenOptions::new().read(true).open(&pipe).unwrap();
+        let mut response = Vec::new();
+        reader.read_to_end(&mut response).unwrap();
+        let text = String::from_utf8_lossy(&response);
+        assert!(text.contains("200 OK"), "{text}");
+        assert!(text.ends_with("h2"), "{text}");
+        server.join().unwrap();
+        let _ = std::fs::remove_file(&pipe);
+    }
+
+    fn http_request(method: &str, path: &str, body: &str) -> Vec<u8> {
+        format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
+    }
+
+    fn read_http_response(stream: &mut TcpStream) -> String {
+        let mut conn = BufferedConn::new(stream.try_clone().unwrap());
+        String::from_utf8(conn.read_http_message().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn rewrites_every_navigate_on_a_keepalive_connection() {
+        let socket =
+            std::env::temp_dir().join(format!("compass-wpt-keepalive-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        let listener = UnixListener::bind(&socket).unwrap();
+        let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded_clone = recorded.clone();
+        let server = thread::spawn(move || {
+            let (mut unix, _) = listener.accept().unwrap();
+            let mut conn = BufferedConn::new(unix.try_clone().unwrap());
+            for _ in 0..2 {
+                let request = conn.read_http_message().unwrap();
+                recorded_clone
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&request).into_owned());
+                unix.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .unwrap();
+                unix.flush().unwrap();
+            }
+        });
+
+        let tcp_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let bridge_port = tcp_listener.local_addr().unwrap().port();
+        let socket_for_bridge = socket.clone();
+        let bridge = thread::spawn(move || {
+            let (stream, _) = tcp_listener.accept().unwrap();
+            forward_connection(
+                stream,
+                &socket_for_bridge,
+                Some((std::path::Path::new("/tmp/compass-wpt.sock"), "unix")),
+                8000,
+            )
+            .unwrap();
+        });
+
+        let mut client = TcpStream::connect(("127.0.0.1", bridge_port)).unwrap();
+        let first = r#"{"url":"http://web-platform.test:8000/testharness_runner.html"}"#;
+        client
+            .write_all(&http_request("POST", "/session/abc/url", first))
+            .unwrap();
+        let first_response = read_http_response(&mut client);
+        assert!(first_response.contains("200 OK"), "{first_response}");
+
+        let second = r#"{"url":"http://web-platform.test:8000/js/builtins/Math.max.html"}"#;
+        client
+            .write_all(&http_request("POST", "/session/abc/url", second))
+            .unwrap();
+        let second_response = read_http_response(&mut client);
+        assert!(second_response.contains("200 OK"), "{second_response}");
+        drop(client);
+
+        server.join().unwrap();
+        bridge.join().unwrap();
+        let seen = recorded.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert!(
+            seen[0].contains(
+                "http::unix//web-platform.test:8000/tmp/compass-wpt.sock/testharness_runner.html"
+            ),
+            "{}",
+            seen[0]
+        );
+        assert!(
+            seen[1].contains(
+                "http::unix//web-platform.test:8000/tmp/compass-wpt.sock/js/builtins/Math.max.html"
+            ),
+            "{}",
+            seen[1]
+        );
+        assert!(
+            !seen[1]
+                .contains("\"url\":\"http://web-platform.test:8000/js/builtins/Math.max.html\""),
+            "{}",
+            seen[1]
+        );
+        let _ = std::fs::remove_file(&socket);
     }
 }

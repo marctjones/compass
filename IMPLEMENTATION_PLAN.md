@@ -47,8 +47,8 @@ The window on this landing:
 - Compass depends on Rigging and does not start Corsair for the page load
 - `--webdriver-socket` asks Rigging to serve WebDriver HTTP on that Unix path. `compass-webdriver-bridge` listens on the runner port and forwards to that socket. Ordinary defaults stay unchanged.
 - Rigging honors the runner `HOST_FILE`, so `web-platform.test` resolves with no DNS query. One HTTP testharness file can load with TCP on and the other egresses off for that process.
-- The WebDriver bridge can put a Unix HTTP front in front of local wptserve. One HTTP testharness file can load over that Unix socket with Unix on and TCP, Tor, file, pipe, UDP, and WebRTC off for that process. Page scripts see the standard HTTP URL. The stored URL and Compass chrome keep the socket path.
-- A process can turn pipe on and leave TCP, Tor, Unix, file, UDP, and WebRTC off. Pipe stays off by default. The bridge pipe HTTP front is a named pipe. One HTTP testharness file loads with those other egresses off. Page scripts see the standard HTTP URL. The stored URL and Compass chrome keep the pipe pin.
+- The WebDriver bridge can put a Unix HTTP front in front of local wptserve. Every stock navigate on a keep-alive WebDriver connection is rewritten onto that Unix URL, including HTTPS and HTTP/2 navigates, keeping the test host and the real port. Page scripts see the standard HTTP URL. The stored URL and Compass chrome keep the socket path.
+- A process can turn pipe on and leave TCP, Tor, Unix, file, UDP, and WebRTC off. Pipe stays off by default. The bridge pipe HTTP front is a named pipe. Every stock navigate on a keep-alive connection is rewritten onto that pipe URL, including HTTPS and HTTP/2 navigates, keeping the test host and the real port. The front forwards to the Host port. Page scripts see the standard HTTP URL. The stored URL and Compass chrome keep the pipe pin.
 
 Still open on Compass:
 

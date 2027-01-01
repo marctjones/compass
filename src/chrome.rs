@@ -2,14 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Compass toolbar: URL bar, back, reload, TCP switch, sticky host, and view-source.
+//! Compass toolbar: URL bar, back, reload, TCP switch, sticky host, view-source,
+//! and a readout of which transports the current policy has on or off.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use rigging::egui;
-use rigging::{ChromeCommand, ChromeView, HostChrome};
+use rigging::{ChromeCommand, ChromeView, HostChrome, Policy};
 
 use crate::config::CompassConfig;
 use crate::source::{fetch_view_source, hover_chrome};
@@ -133,9 +134,9 @@ impl CompassChrome {
 impl HostChrome for CompassChrome {
     fn toolbar_height(&self) -> f32 {
         if self.source_open {
-            280.0
+            308.0
         } else {
-            96.0
+            124.0
         }
     }
 
@@ -148,9 +149,8 @@ impl HostChrome for CompassChrome {
         if !self.location_dirty && self.location != address && !address.is_empty() {
             self.location = address;
         }
-        if let Some(policy) = rigging::current_policy() {
-            self.sticky_host = policy.sticky_host;
-        }
+        let policy = rigging::current_policy().unwrap_or_else(Policy::compass);
+        self.sticky_host = policy.sticky_host;
 
         let mut commands = Vec::new();
         ui.horizontal(|ui| {
@@ -213,6 +213,9 @@ impl HostChrome for CompassChrome {
                 ui.label(&self.hover);
             }
         });
+        ui.horizontal(|ui| {
+            ui.label(transport_readout(&policy));
+        });
 
         if self.source_open {
             ui.separator();
@@ -234,6 +237,28 @@ impl HostChrome for CompassChrome {
             }
         }
         commands
+    }
+}
+
+/// Visible on/off marks for the transports Compass policy controls.
+pub(crate) fn transport_readout(policy: &Policy) -> String {
+    format!(
+        "file {}  Tor {}  Unix {}  pipe {}  TCP {}  UDP {}  WebRTC {}",
+        on_off(policy.file),
+        on_off(policy.tor),
+        on_off(policy.unix),
+        on_off(policy.pipe),
+        on_off(policy.tcp),
+        on_off(policy.udp),
+        on_off(policy.webrtc),
+    )
+}
+
+fn on_off(enabled: bool) -> &'static str {
+    if enabled {
+        "on"
+    } else {
+        "off"
     }
 }
 
@@ -278,5 +303,33 @@ mod tests {
         assert!(chrome.sticky_host);
         let policy = Policy::compass();
         assert!(policy.sticky_host);
+    }
+
+    #[test]
+    fn compass_readout_marks_tcp_off_and_tor_on() {
+        let readout = transport_readout(&Policy::compass());
+        assert_eq!(
+            readout,
+            "file on  Tor on  Unix on  pipe off  TCP off  UDP off  WebRTC off"
+        );
+    }
+
+    #[test]
+    fn readout_follows_each_policy_switch() {
+        let mut policy = Policy::compass();
+        policy.tcp = true;
+        policy.tor = false;
+        policy.file = false;
+        policy.unix = false;
+        policy.pipe = true;
+        policy.udp = true;
+        policy.webrtc = true;
+        assert_eq!(
+            transport_readout(&policy),
+            "file off  Tor off  Unix off  pipe on  TCP on  UDP on  WebRTC on"
+        );
+        policy.tcp = false;
+        assert!(transport_readout(&policy).contains("TCP off"));
+        assert!(!transport_readout(&policy).contains("TCP on"));
     }
 }

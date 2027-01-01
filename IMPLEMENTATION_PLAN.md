@@ -10,7 +10,7 @@ Compass depends on Rigging only. Rigging hosts Servo, owns the parser, policy, H
 
 | Tree | Commit |
 | --- | --- |
-| Compass `main` | `13f494a` |
+| Compass `main` | `76f1cc7` |
 | Rigging pin in Compass | `86ca1d7` |
 | Webrender pin in Compass | `01648be` |
 | Rigging `main` | `86ca1d7`, Servo `01648be` |
@@ -37,7 +37,7 @@ Upstream Servo `WebViewDelegate::load_web_resource` and `NetworkManager` are not
 
 The window on this landing:
 
-- `compass` opens a headed window with Back, Reload, a URL bar, a TCP switch, sticky host, and view-source
+- `compass` opens a headed window with Back, Reload, a URL bar, a TCP switch, sticky host, view-source, and a readout of which transports are on or off
 - The address bar, link hover, and view-source show the egress actually used
 - Sticky host starts on. A host stays on the egress first used for that host
 - TCP starts off. Ordinary HTTP and HTTPS leave through Tor. `.onion` stays on Tor when TCP is on
@@ -98,7 +98,7 @@ Hosting `servo::WebView`, the HTTP library client, parser deletion, and connecto
 
 - Compass crate can build. Done on GitHub `main`: the crate declares Rigging and ships a binary. Compass #10 can close.
 - Compass Tor-default browser. The MVP window landed. Remaining: pin current Rigging, remove Direct/Tor leftovers, cookie partition after Rigging.
-- Compass privacy and chrome. Not started beyond the TCP switch and the URL bar.
+- Compass privacy and chrome. The TCP switch, egress in the address bar and hover, sticky host, view-source, and the transport readout are in the window. Tabs, bookmarks, and tracker UI are still open.
 - Tor plugin. Product UI only. Arti already lives in Rigging. Corsair issues stay on hold.
 - Hard-off transports. TCP off and UDP off are enforced by Rigging policy. Egress-partitioned cookies and cache are still open.
 

@@ -66,6 +66,10 @@ pub struct TransportConfig {
     #[serde(default = "default_true")]
     pub unix: bool,
 
+    /// Named pipe loads stay off unless the user turns them on.
+    #[serde(default)]
+    pub pipe: bool,
+
     /// Keep a host on the egress first used for that host. On by default.
     #[serde(default = "default_true")]
     pub sticky_host: bool,
@@ -79,6 +83,7 @@ impl Default for TransportConfig {
             udp: false,
             file: true,
             unix: true,
+            pipe: false,
             sticky_host: true,
         }
     }
@@ -327,6 +332,7 @@ mod tests {
         assert!(config.transport.tor);
         assert!(!config.transport.udp);
         assert!(config.transport.sticky_host);
+        assert!(!config.transport.pipe);
     }
 
     #[test]
@@ -362,6 +368,21 @@ mod tests {
         )
         .unwrap();
         assert!(config.transport.sticky_host);
+        assert!(!config.transport.pipe);
+    }
+
+    #[test]
+    fn missing_pipe_defaults_off() {
+        let config = CompassConfig::from_str(
+            r#"
+            [transport]
+            tcp = false
+            unix = true
+            "#,
+        )
+        .unwrap();
+        assert!(!config.transport.pipe);
+        assert!(config.transport.unix);
     }
 
     #[test]

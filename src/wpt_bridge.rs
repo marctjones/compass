@@ -31,7 +31,9 @@ pub struct BridgeLaunch {
     pub url: String,
     /// Unix socket the browser uses to reach local wptserve.
     pub wpt_unix_socket: Option<PathBuf>,
-    /// Local wptserve HTTP port the Unix front forwards to.
+    /// Named pipe the browser uses to reach local wptserve.
+    pub wpt_pipe: Option<PathBuf>,
+    /// Local wptserve HTTP port the Unix or pipe front forwards to.
     pub wpt_port: u16,
 }
 
@@ -48,6 +50,7 @@ impl Default for BridgeLaunch {
             report: None,
             url: "about:blank".into(),
             wpt_unix_socket: None,
+            wpt_pipe: None,
             wpt_port: 8000,
         }
     }
@@ -164,6 +167,17 @@ where
             launch.wpt_unix_socket = Some(PathBuf::from(value.as_ref()));
             continue;
         }
+        if let Some(value) = arg.strip_prefix("--wpt-pipe=") {
+            launch.wpt_pipe = Some(PathBuf::from(value));
+            continue;
+        }
+        if arg == "--wpt-pipe" {
+            let value = args
+                .next()
+                .ok_or_else(|| "--wpt-pipe needs a path".to_string())?;
+            launch.wpt_pipe = Some(PathBuf::from(value.as_ref()));
+            continue;
+        }
         if let Some(value) = arg.strip_prefix("--wpt-port=") {
             launch.wpt_port = parse_port(value)?;
             continue;
@@ -219,6 +233,9 @@ where
     if launch.tcp && launch.closed {
         return Err("--tcp and --closed cannot be combined".into());
     }
+    if launch.wpt_unix_socket.is_some() && launch.wpt_pipe.is_some() {
+        return Err("--wpt-unix-socket and --wpt-pipe cannot be combined".into());
+    }
     Ok(launch)
 }
 
@@ -243,6 +260,12 @@ pub fn run_bridge(launch: &BridgeLaunch) -> io::Result<()> {
             return Err(error);
         }
     }
+    if let Some(path) = &launch.wpt_pipe {
+        if let Err(error) = start_wpt_pipe_front(path, launch.wpt_port) {
+            let _ = child.kill();
+            return Err(error);
+        }
+    }
 
     let listener = TcpListener::bind(("127.0.0.1", launch.port))?;
     listener.set_nonblocking(false)?;
@@ -259,12 +282,17 @@ pub fn run_bridge(launch: &BridgeLaunch) -> io::Result<()> {
             Ok((stream, _)) => {
                 listener.set_nonblocking(false)?;
                 let socket = launch.socket.clone();
-                let wpt_socket = launch.wpt_unix_socket.clone();
+                let wpt_front = wpt_front_path(launch);
                 let wpt_port = launch.wpt_port;
                 thread::spawn(move || {
-                    if let Err(error) =
-                        forward_connection(stream, &socket, wpt_socket.as_deref(), wpt_port)
-                    {
+                    if let Err(error) = forward_connection(
+                        stream,
+                        &socket,
+                        wpt_front
+                            .as_ref()
+                            .map(|(path, egress)| (path.as_path(), *egress)),
+                        wpt_port,
+                    ) {
                         log::warn!("WebDriver bridge connection ended: {error}");
                     }
                 });
@@ -275,6 +303,24 @@ pub fn run_bridge(launch: &BridgeLaunch) -> io::Result<()> {
             Err(error) => return Err(error),
         }
     }
+}
+
+fn wpt_front_path(launch: &BridgeLaunch) -> Option<(PathBuf, &'static str)> {
+    if let Some(path) = &launch.wpt_pipe {
+        return Some((path.clone(), "pipe"));
+    }
+    launch
+        .wpt_unix_socket
+        .as_ref()
+        .map(|path| (path.clone(), "unix"))
+}
+
+/// Bind the pipe HTTP front and forward browser HTTP to local wptserve.
+///
+/// Concurrent fetches need a listener, so this front uses a local socket that
+/// Rigging pipe navigation accepts. Compass still opens the pipe egress only.
+pub fn start_wpt_pipe_front(pipe: &Path, port: u16) -> io::Result<()> {
+    start_wpt_unix_front(pipe, port)
 }
 
 /// Bind the Unix HTTP front and forward browser HTTP to local wptserve.
@@ -323,7 +369,20 @@ fn forward_unix_http_to_wptserve(unix: UnixStream, port: u16) -> io::Result<()> 
 
 /// Rewrite a stock WPT HTTP navigate onto the Unix socket that names the test host.
 pub fn rewrite_wpt_navigate(url: &str, socket: &Path, port: u16) -> String {
-    if url.starts_with("http::unix//") || url.starts_with("https::unix//") {
+    rewrite_wpt_navigate_on(url, socket, port, "unix")
+}
+
+/// Rewrite a stock WPT HTTP navigate onto the named pipe that names the test host.
+pub fn rewrite_wpt_navigate_pipe(url: &str, pipe: &Path, port: u16) -> String {
+    rewrite_wpt_navigate_on(url, pipe, port, "pipe")
+}
+
+fn rewrite_wpt_navigate_on(url: &str, endpoint: &Path, port: u16, egress: &str) -> String {
+    if url.starts_with("http::unix//")
+        || url.starts_with("https::unix//")
+        || url.starts_with("http::pipe//")
+        || url.starts_with("https::pipe//")
+    {
         return url.to_string();
     }
     let Some(rest) = url.strip_prefix("http://") else {
@@ -337,13 +396,13 @@ pub fn rewrite_wpt_navigate(url: &str, socket: &Path, port: u16) -> String {
     if !is_wpt_host(host) {
         return url.to_string();
     }
-    let socket = socket.to_string_lossy();
-    let socket = if socket.starts_with('/') {
-        socket.into_owned()
+    let endpoint = endpoint.to_string_lossy();
+    let endpoint = if endpoint.starts_with('/') {
+        endpoint.into_owned()
     } else {
-        format!("/{socket}")
+        format!("/{endpoint}")
     };
-    format!("http::unix//{host}:{port}{socket}{path}")
+    format!("http::{egress}//{host}:{port}{endpoint}{path}")
 }
 
 fn is_wpt_host(host: &str) -> bool {
@@ -353,7 +412,7 @@ fn is_wpt_host(host: &str) -> bool {
         || host.ends_with(".not-web-platform.test")
 }
 
-fn rewrite_navigate_request(request: &[u8], socket: &Path, port: u16) -> Vec<u8> {
+fn rewrite_navigate_request(request: &[u8], endpoint: &Path, port: u16, egress: &str) -> Vec<u8> {
     let Some(header_end) = find_header_end(request) else {
         return request.to_vec();
     };
@@ -376,7 +435,7 @@ fn rewrite_navigate_request(request: &[u8], socket: &Path, port: u16) -> Vec<u8>
     let Some(url) = json.get("url").and_then(Value::as_str) else {
         return request.to_vec();
     };
-    let rewritten = rewrite_wpt_navigate(url, socket, port);
+    let rewritten = rewrite_wpt_navigate_on(url, endpoint, port, egress);
     if rewritten == url {
         return request.to_vec();
     }
@@ -494,13 +553,13 @@ fn wait_for_unix(path: &Path, timeout: Duration) -> io::Result<()> {
 fn forward_connection(
     mut tcp: TcpStream,
     socket: &Path,
-    wpt_socket: Option<&Path>,
+    wpt_front: Option<(&Path, &str)>,
     wpt_port: u16,
 ) -> io::Result<()> {
     let mut unix = UnixStream::connect(socket)?;
-    if let Some(wpt_socket) = wpt_socket {
+    if let Some((endpoint, egress)) = wpt_front {
         let request = read_http_request(&mut tcp)?;
-        let request = rewrite_navigate_request(&request, wpt_socket, wpt_port);
+        let request = rewrite_navigate_request(&request, endpoint, wpt_port, egress);
         unix.write_all(&request)?;
         unix.flush()?;
     }
@@ -618,6 +677,26 @@ mod tests {
             Some(std::path::Path::new("/tmp/compass-wpt.sock"))
         );
         assert_eq!(launch.wpt_port, 8000);
+        assert!(launch.wpt_pipe.is_none());
+        assert!(!launch.tcp);
+    }
+
+    #[test]
+    fn parses_pipe_front_flags() {
+        let launch = parse_bridge_args([
+            "bridge",
+            "--webdriver=9515",
+            "--wpt-pipe",
+            "/tmp/compass-wpt.pipe",
+            "--wpt-port=8000",
+        ])
+        .unwrap();
+        assert_eq!(
+            launch.wpt_pipe.as_deref(),
+            Some(std::path::Path::new("/tmp/compass-wpt.pipe"))
+        );
+        assert!(launch.wpt_unix_socket.is_none());
+        assert_eq!(launch.wpt_port, 8000);
         assert!(!launch.tcp);
     }
 
@@ -644,10 +723,36 @@ mod tests {
     }
 
     #[test]
+    fn rewrites_stock_wpt_navigate_onto_pipe() {
+        let rewritten = rewrite_wpt_navigate_pipe(
+            "http://web-platform.test:8000/js/builtins/Math.max.html",
+            std::path::Path::new("/tmp/compass-wpt.pipe"),
+            8000,
+        );
+        assert_eq!(
+            rewritten,
+            "http::pipe//web-platform.test:8000/tmp/compass-wpt.pipe/js/builtins/Math.max.html"
+        );
+        let already = rewrite_wpt_navigate_pipe(
+            "http::pipe//web-platform.test:8000/tmp/compass-wpt.pipe/testharness_runner.html",
+            std::path::Path::new("/tmp/compass-wpt.pipe"),
+            8000,
+        );
+        assert_eq!(
+            already,
+            "http::pipe//web-platform.test:8000/tmp/compass-wpt.pipe/testharness_runner.html"
+        );
+    }
+
+    #[test]
     fn rewrites_webdriver_navigate_body() {
         let request = b"POST /session/abc/url HTTP/1.1\r\nContent-Length: 63\r\n\r\n{\"url\":\"http://web-platform.test:8000/testharness_runner.html\"}";
-        let rewritten =
-            rewrite_navigate_request(request, std::path::Path::new("/tmp/compass-wpt.sock"), 8000);
+        let rewritten = rewrite_navigate_request(
+            request,
+            std::path::Path::new("/tmp/compass-wpt.sock"),
+            8000,
+            "unix",
+        );
         let text = String::from_utf8(rewritten).unwrap();
         assert!(text.contains(
             "http::unix//web-platform.test:8000/tmp/compass-wpt.sock/testharness_runner.html"
@@ -699,5 +804,51 @@ mod tests {
         assert!(text.ends_with("ok"), "{text}");
         server.join().unwrap();
         let _ = std::fs::remove_file(&socket);
+    }
+
+    #[test]
+    fn pipe_front_forwards_http_to_local_wptserve() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 512];
+            let read = stream.read(&mut buf).unwrap();
+            let request = String::from_utf8_lossy(&buf[..read]);
+            assert!(request.starts_with("GET /js/builtins/Math.max.html "));
+            assert!(request
+                .to_ascii_lowercase()
+                .contains("host: web-platform.test:8000"));
+            let body = b"ok";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.write_all(body).unwrap();
+        });
+        let pipe =
+            std::env::temp_dir().join(format!("compass-wpt-front-{}.pipe", std::process::id()));
+        let _ = std::fs::remove_file(&pipe);
+        start_wpt_pipe_front(&pipe, port).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut client = loop {
+            match UnixStream::connect(&pipe) {
+                Ok(stream) => break stream,
+                Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+                Err(error) => panic!("pipe front did not accept: {error}"),
+            }
+        };
+        client
+            .write_all(b"GET /js/builtins/Math.max.html HTTP/1.1\r\nHost: web-platform.test:8000\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).unwrap();
+        let text = String::from_utf8_lossy(&response);
+        assert!(text.contains("200 OK"), "{text}");
+        assert!(text.ends_with("ok"), "{text}");
+        server.join().unwrap();
+        let _ = std::fs::remove_file(&pipe);
     }
 }

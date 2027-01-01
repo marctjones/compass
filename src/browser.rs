@@ -53,6 +53,7 @@ pub fn compass_policy(config: &CompassConfig, options: &LaunchOptions) -> Policy
     policy.webrtc = false;
     policy.file = config.transport.file;
     policy.unix = config.transport.unix;
+    policy.pipe = config.transport.pipe;
     policy.sticky_host = options.sticky_host.unwrap_or(config.transport.sticky_host);
     policy
 }
@@ -159,6 +160,7 @@ mod tests {
         assert!(!policy.udp);
         assert!(!policy.webrtc);
         assert!(policy.sticky_host);
+        assert!(!policy.pipe);
     }
 
     #[test]
@@ -225,6 +227,7 @@ mod tests {
         assert!(defaults.transport.tor);
         assert!(defaults.transport.file);
         assert!(defaults.transport.unix);
+        assert!(!defaults.transport.pipe);
     }
 
     #[test]
@@ -253,5 +256,36 @@ mod tests {
         assert!(defaults.transport.tor);
         assert!(defaults.transport.file);
         assert!(defaults.transport.unix);
+        assert!(!defaults.transport.pipe);
+    }
+
+    #[test]
+    fn process_config_can_leave_only_pipe_on() {
+        let config = CompassConfig::from_str(
+            r#"
+            [transport]
+            tcp = false
+            tor = false
+            udp = false
+            file = false
+            unix = false
+            pipe = true
+            "#,
+        )
+        .unwrap();
+        let policy = compass_policy(&config, &LaunchOptions::default());
+        assert!(!policy.tcp);
+        assert!(!policy.tor);
+        assert!(!policy.unix);
+        assert!(!policy.file);
+        assert!(policy.pipe);
+        assert!(!policy.udp);
+        assert!(!policy.webrtc);
+        let defaults = CompassConfig::default();
+        assert!(!defaults.transport.tcp);
+        assert!(defaults.transport.tor);
+        assert!(defaults.transport.file);
+        assert!(defaults.transport.unix);
+        assert!(!defaults.transport.pipe);
     }
 }

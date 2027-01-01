@@ -21,6 +21,8 @@ pub struct LaunchOptions {
     pub report: Option<PathBuf>,
     pub control_socket: Option<PathBuf>,
     pub webdriver_socket: Option<PathBuf>,
+    pub certificate_path: Option<PathBuf>,
+    pub ignore_certificate_errors: bool,
     pub tcp: Option<bool>,
     pub tor: Option<bool>,
     pub sticky_host: Option<bool>,
@@ -36,6 +38,8 @@ impl Default for LaunchOptions {
             report: None,
             control_socket: None,
             webdriver_socket: None,
+            certificate_path: None,
+            ignore_certificate_errors: false,
             tcp: None,
             tor: None,
             sticky_host: None,
@@ -74,6 +78,12 @@ pub fn run(config: CompassConfig, options: LaunchOptions) -> anyhow::Result<()> 
     }
     if let Some(path) = &options.webdriver_socket {
         browser = browser.with_webdriver_socket(path);
+    }
+    if let Some(path) = &options.certificate_path {
+        browser = browser.with_certificate_path(path);
+    }
+    if options.ignore_certificate_errors {
+        browser = browser.with_ignore_certificate_errors(true);
     }
 
     let mut builder =

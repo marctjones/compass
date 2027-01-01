@@ -57,6 +57,14 @@ struct Cli {
     /// Unix socket path where Rigging serves WebDriver HTTP
     #[arg(long, value_name = "PATH")]
     webdriver_socket: Option<PathBuf>,
+
+    /// Extra PEM roots for TLS. Ordinary browsing leaves this unset.
+    #[arg(long, value_name = "PATH")]
+    certificate_path: Option<PathBuf>,
+
+    /// Accept the presented TLS certificate. Test runners use this.
+    #[arg(long)]
+    ignore_certificate_errors: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -83,6 +91,8 @@ fn main() -> anyhow::Result<()> {
         report: cli.report,
         control_socket: cli.control_socket,
         webdriver_socket: cli.webdriver_socket,
+        certificate_path: cli.certificate_path,
+        ignore_certificate_errors: cli.ignore_certificate_errors,
         tcp: if cli.closed {
             Some(false)
         } else if cli.tcp {

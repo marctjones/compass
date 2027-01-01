@@ -12,7 +12,7 @@ repository = "https://github.com/marctjones/compass"
 
 [dependencies]
 # Networking and Servo hosting stay in Rigging. Tor is in-process Arti there.
-rigging = { git = "https://github.com/marctjones/rigging.git", rev = "5b38ba068e3e2d5aaae14e8bfb0f1ee581e704c1", default-features = false, features = ["unix", "tcp", "tor", "servo"] }
+rigging = { git = "https://github.com/marctjones/rigging.git", rev = "c172810600e18a613926be327233a236ed104d70", default-features = false, features = ["unix", "tcp", "tor", "servo"] }
 
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -43,4 +43,4 @@ tempfile = "3"
 
 # Dependents must copy Rigging's Webrender patch. Cargo does not inherit it.
 [patch.crates-io]
-webrender = { git = "https://github.com/marctjones/servo.git", rev = "6d634c21bb54ef41e4eb9ad3869380cf25a411bf" }
+webrender = { git = "https://github.com/marctjones/servo.git", rev = "aed80bf9c94e4264187cd73afc8b74725fb89de6" }

@@ -7,9 +7,11 @@
 //! The runner connects to `127.0.0.1:<port>`. Compass browsing TCP stays
 //! under the Compass launch policy. This process does not turn TCP on.
 
+use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::{Mutex, OnceLock};
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -37,6 +39,10 @@ pub struct BridgeLaunch {
     pub wpt_pipe: Option<PathBuf>,
     /// Local wptserve HTTP port the Unix or pipe front forwards to.
     pub wpt_port: u16,
+    /// Extra PEM roots forwarded to Compass. Ordinary browsing leaves this unset.
+    pub certificate_path: Option<PathBuf>,
+    /// Ask Compass to accept the presented TLS certificate.
+    pub ignore_certificate_errors: bool,
 }
 
 impl Default for BridgeLaunch {
@@ -54,6 +60,8 @@ impl Default for BridgeLaunch {
             wpt_unix_socket: None,
             wpt_pipe: None,
             wpt_port: 8000,
+            certificate_path: None,
+            ignore_certificate_errors: false,
         }
     }
 }
@@ -191,15 +199,28 @@ where
             launch.wpt_port = parse_port(value.as_ref())?;
             continue;
         }
+        if arg == "--ignore-certificate-errors" {
+            launch.ignore_certificate_errors = true;
+            continue;
+        }
+        if arg == "--certificate-path" {
+            let value = args
+                .next()
+                .ok_or_else(|| "--certificate-path needs a path".to_string())?;
+            launch.certificate_path = Some(PathBuf::from(value.as_ref()));
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--certificate-path=") {
+            launch.certificate_path = Some(PathBuf::from(value));
+            continue;
+        }
         if arg == "--hard-fail"
-            || arg == "--ignore-certificate-errors"
             || arg == "--enable-experimental-web-platform-features"
             || arg == "--temporary-storage"
         {
             continue;
         }
         if arg == "--window-size"
-            || arg == "--certificate-path"
             || arg == "--prefs-file"
             || arg == "--config-dir"
             || arg == "--binary"
@@ -208,7 +229,6 @@ where
             continue;
         }
         if arg.starts_with("--window-size=")
-            || arg.starts_with("--certificate-path=")
             || arg.starts_with("--prefs-file=")
             || arg.starts_with("--config-dir=")
             || arg.starts_with("--pref=")
@@ -261,9 +281,17 @@ pub fn run_bridge(launch: &BridgeLaunch) -> io::Result<()> {
             let _ = child.kill();
             return Err(error);
         }
+        if let Err(error) = start_wpt_sibling_fronts(path, launch.wpt_port, launch.port, "unix") {
+            let _ = child.kill();
+            return Err(error);
+        }
     }
     if let Some(path) = &launch.wpt_pipe {
         if let Err(error) = start_wpt_pipe_front(path, launch.wpt_port) {
+            let _ = child.kill();
+            return Err(error);
+        }
+        if let Err(error) = start_wpt_sibling_fronts(path, launch.wpt_port, launch.port, "pipe") {
             let _ = child.kill();
             return Err(error);
         }
@@ -323,9 +351,15 @@ fn wpt_front_path(launch: &BridgeLaunch) -> Option<(PathBuf, &'static str)> {
 /// The Host header names the wptserve port. `port` is the fallback when Host
 /// omits a port.
 pub fn start_wpt_pipe_front(pipe: &Path, port: u16) -> io::Result<()> {
+    let back = PathBuf::from(format!("{}.back", pipe.display()));
     let _ = std::fs::remove_file(pipe);
+    let _ = std::fs::remove_file(&back);
     let status = Command::new("mkfifo").arg(pipe).status()?;
     if !status.success() {
+        return Err(io::Error::other("mkfifo failed"));
+    }
+    let back_status = Command::new("mkfifo").arg(&back).status()?;
+    if !back_status.success() {
         return Err(io::Error::other("mkfifo failed"));
     }
     if !std::fs::metadata(pipe)?.file_type().is_fifo() {
@@ -343,13 +377,45 @@ pub fn start_wpt_pipe_front(pipe: &Path, port: u16) -> io::Result<()> {
 
 fn serve_pipe_http(pipe: &Path, port: u16) -> io::Result<()> {
     loop {
+        let back = PathBuf::from(format!("{}.back", pipe.display()));
         let mut reader = OpenOptions::new().read(true).open(pipe)?;
-        let mut request = Vec::new();
-        reader.read_to_end(&mut request)?;
-        drop(reader);
+        let mut first = [0u8; 1];
+        let read = reader.read(&mut first)?;
+        if read == 0 {
+            continue;
+        }
+        if first[0] == 0x16 {
+            let writer = OpenOptions::new().write(true).open(&back)?;
+            if let Err(error) = forward_pipe_duplex(reader, writer, &[first[0]], port) {
+                log::warn!("WPT pipe TLS front connection ended: {error}");
+            }
+            continue;
+        }
+        let mut request = vec![first[0]];
+        let mut chunk = [0u8; 1024];
+        while find_header_end(&request).is_none() {
+            let read = reader.read(&mut chunk)?;
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..read]);
+            if request.len() > 1024 * 1024 {
+                break;
+            }
+        }
         if request.is_empty() {
             continue;
         }
+        if is_websocket_upgrade(&request) {
+            let dest = host_port_from_request(&request, port);
+            let writer = OpenOptions::new().write(true).open(&back)?;
+            if let Err(error) = forward_pipe_duplex(reader, writer, &request, dest) {
+                log::warn!("WPT pipe WebSocket front connection ended: {error}");
+            }
+            continue;
+        }
+        reader.read_to_end(&mut request)?;
+        drop(reader);
         match forward_pipe_http_to_wptserve(&request, port) {
             Ok(response) => {
                 let mut writer = OpenOptions::new().write(true).open(pipe)?;
@@ -361,6 +427,37 @@ fn serve_pipe_http(pipe: &Path, port: u16) -> io::Result<()> {
             }
         }
     }
+}
+
+fn is_websocket_upgrade(request: &[u8]) -> bool {
+    let header_end = find_header_end(request).unwrap_or(request.len());
+    let headers = String::from_utf8_lossy(&request[..header_end]).to_ascii_lowercase();
+    headers.contains("upgrade: websocket")
+}
+
+fn forward_pipe_duplex(
+    mut reader: std::fs::File,
+    mut writer: std::fs::File,
+    pending: &[u8],
+    port: u16,
+) -> io::Result<()> {
+    let tcp = TcpStream::connect(("127.0.0.1", port))?;
+    let mut tcp_read = tcp.try_clone()?;
+    let mut tcp_write = tcp;
+    if !pending.is_empty() {
+        tcp_write.write_all(pending)?;
+        tcp_write.flush()?;
+    }
+    let uplink = thread::spawn(move || {
+        copy_bytes(&mut reader, &mut tcp_write)?;
+        let _ = tcp_write.shutdown(Shutdown::Write);
+        Ok::<(), io::Error>(())
+    });
+    copy_bytes(&mut tcp_read, &mut writer)?;
+    match uplink.join() {
+        Ok(Ok(())) | Ok(Err(_)) | Err(_) => {}
+    }
+    Ok(())
 }
 
 fn forward_pipe_http_to_wptserve(request: &[u8], fallback_port: u16) -> io::Result<Vec<u8>> {
@@ -403,7 +500,15 @@ pub fn start_wpt_unix_front(socket: &Path, port: u16) -> io::Result<()> {
 }
 
 fn forward_unix_http_to_wptserve(mut unix: UnixStream, fallback_port: u16) -> io::Result<()> {
-    let mut pending = Vec::new();
+    let mut first = [0u8; 1];
+    let read = unix.read(&mut first)?;
+    if read == 0 {
+        return Ok(());
+    }
+    if first[0] == 0x16 {
+        return forward_unix_bytes(unix, &[first[0]], fallback_port);
+    }
+    let mut pending = vec![first[0]];
     let mut chunk = [0u8; 1024];
     while find_header_end(&pending).is_none() {
         let read = unix.read(&mut chunk)?;
@@ -416,13 +521,17 @@ fn forward_unix_http_to_wptserve(mut unix: UnixStream, fallback_port: u16) -> io
         }
     }
     let port = host_port_from_request(&pending, fallback_port);
+    forward_unix_bytes(unix, &pending, port)
+}
+
+fn forward_unix_bytes(unix: UnixStream, pending: &[u8], port: u16) -> io::Result<()> {
     let tcp = TcpStream::connect(("127.0.0.1", port))?;
     let mut unix_read = unix.try_clone()?;
     let mut unix_write = unix;
     let mut tcp_read = tcp.try_clone()?;
     let mut tcp_write = tcp;
     if !pending.is_empty() {
-        tcp_write.write_all(&pending)?;
+        tcp_write.write_all(pending)?;
         tcp_write.flush()?;
     }
     let uplink = thread::spawn(move || {
@@ -452,11 +561,92 @@ pub fn rewrite_wpt_navigate_pipe(url: &str, pipe: &Path, port: u16) -> String {
     rewrite_wpt_navigate_on(url, pipe, port, "pipe")
 }
 
+fn front_endpoint(endpoint: &Path, port: u16, fallback_port: u16) -> PathBuf {
+    if port == fallback_port {
+        endpoint.to_path_buf()
+    } else {
+        PathBuf::from(format!("{}.{}", endpoint.display(), port))
+    }
+}
+
+fn started_fronts() -> &'static Mutex<HashSet<PathBuf>> {
+    static STARTED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    STARTED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn remember_front(path: &Path) -> bool {
+    started_fronts()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(path.to_path_buf())
+}
+
+/// Start sibling Unix or pipe fronts for other local wptserve ports.
+///
+/// HTTPS and WSS cannot name the destination port in a TLS ClientHello, so each
+/// extra port gets `{endpoint}.{port}`. Cleartext HTTP can stay on the base
+/// front and follow the Host header.
+fn start_wpt_sibling_fronts(
+    endpoint: &Path,
+    fallback_port: u16,
+    bridge_port: u16,
+    egress: &str,
+) -> io::Result<()> {
+    remember_front(endpoint);
+    for port in loopback_listen_ports() {
+        if port == fallback_port || port == bridge_port {
+            continue;
+        }
+        start_sibling_front(endpoint, port, egress)?;
+    }
+    Ok(())
+}
+
+fn start_sibling_front(endpoint: &Path, port: u16, egress: &str) -> io::Result<()> {
+    let sibling = front_endpoint(endpoint, port, 0);
+    if !remember_front(&sibling) {
+        return Ok(());
+    }
+    if egress == "pipe" {
+        start_wpt_pipe_front(&sibling, port)
+    } else {
+        start_wpt_unix_front(&sibling, port)
+    }
+}
+
+fn loopback_listen_ports() -> Vec<u16> {
+    let mut ports = Vec::new();
+    for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let Ok(text) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        for line in text.lines().skip(1) {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() < 4 || cols[3] != "0A" {
+                continue;
+            }
+            let Some(port_hex) = cols[1].rsplit(':').next() else {
+                continue;
+            };
+            if let Ok(port) = u16::from_str_radix(port_hex, 16) {
+                ports.push(port);
+            }
+        }
+    }
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
+
 fn rewrite_wpt_navigate_on(url: &str, endpoint: &Path, fallback_port: u16, egress: &str) -> String {
     if url.starts_with("http::unix//")
         || url.starts_with("https::unix//")
+        || url.starts_with("ws::unix//")
+        || url.starts_with("wss::unix//")
         || url.starts_with("http::pipe//")
         || url.starts_with("https::pipe//")
+        || url.starts_with("ws::pipe//")
+        || url.starts_with("wss::pipe//")
     {
         return url.to_string();
     }
@@ -464,6 +654,10 @@ fn rewrite_wpt_navigate_on(url: &str, endpoint: &Path, fallback_port: u16, egres
         ("https", rest)
     } else if let Some(rest) = url.strip_prefix("http://") {
         ("http", rest)
+    } else if let Some(rest) = url.strip_prefix("wss://") {
+        ("wss", rest)
+    } else if let Some(rest) = url.strip_prefix("ws://") {
+        ("ws", rest)
     } else {
         return url.to_string();
     };
@@ -475,6 +669,11 @@ fn rewrite_wpt_navigate_on(url: &str, endpoint: &Path, fallback_port: u16, egres
     if !is_wpt_host(host) {
         return url.to_string();
     }
+    let endpoint = if scheme == "https" || scheme == "wss" {
+        front_endpoint(endpoint, port, fallback_port)
+    } else {
+        endpoint.to_path_buf()
+    };
     let endpoint = endpoint.to_string_lossy();
     let endpoint = if endpoint.starts_with('/') {
         endpoint.into_owned()
@@ -543,6 +742,15 @@ fn rewrite_navigate_request(request: &[u8], endpoint: &Path, port: u16, egress: 
     let rewritten = rewrite_wpt_navigate_on(url, endpoint, port, egress);
     if rewritten == url {
         return request.to_vec();
+    }
+    if rewritten.starts_with("https::") || rewritten.starts_with("wss::") {
+        if let Some((_, rest)) = rewritten.split_once("//") {
+            let hostport = rest.split('/').next().unwrap_or(rest);
+            let (_, dest_port) = split_host_port(hostport, port);
+            if dest_port != port {
+                let _ = start_sibling_front(endpoint, dest_port, egress);
+            }
+        }
     }
     json["url"] = Value::String(rewritten);
     let new_body = match serde_json::to_vec(&json) {
@@ -724,6 +932,12 @@ fn start_compass(launch: &BridgeLaunch) -> io::Result<Child> {
     if let Some(path) = &launch.report {
         command.arg("--report").arg(path);
     }
+    if let Some(path) = &launch.certificate_path {
+        command.arg("--certificate-path").arg(path);
+    }
+    if launch.ignore_certificate_errors {
+        command.arg("--ignore-certificate-errors");
+    }
     command.spawn()
 }
 
@@ -829,6 +1043,11 @@ mod tests {
         assert!(launch.closed);
         assert!(!launch.tcp);
         assert_eq!(launch.url, "about:blank");
+        assert!(launch.ignore_certificate_errors);
+        assert_eq!(
+            launch.certificate_path.as_deref(),
+            Some(std::path::Path::new("/tmp/ca.pem"))
+        );
     }
 
     #[test]
@@ -953,7 +1172,7 @@ mod tests {
         );
         assert_eq!(
             https,
-            "https::unix//web-platform.test:8443/tmp/compass-wpt.sock/FileAPI/BlobURL/cross-partition-navigation.https.html"
+            "https::unix//web-platform.test:8443/tmp/compass-wpt.sock.8443/FileAPI/BlobURL/cross-partition-navigation.https.html"
         );
         let http2 = rewrite_wpt_navigate_pipe(
             "https://web-platform.test:9000/fetch/api/basic/status.h2.any.html",
@@ -962,7 +1181,25 @@ mod tests {
         );
         assert_eq!(
             http2,
-            "https::pipe//web-platform.test:9000/tmp/compass-wpt.pipe/fetch/api/basic/status.h2.any.html"
+            "https::pipe//web-platform.test:9000/tmp/compass-wpt.pipe.9000/fetch/api/basic/status.h2.any.html"
+        );
+        let websocket = rewrite_wpt_navigate(
+            "ws://web-platform.test:8888/echo",
+            std::path::Path::new("/tmp/compass-wpt.sock"),
+            8000,
+        );
+        assert_eq!(
+            websocket,
+            "ws::unix//web-platform.test:8888/tmp/compass-wpt.sock/echo"
+        );
+        let wss = rewrite_wpt_navigate(
+            "wss://web-platform.test:8889/echo",
+            std::path::Path::new("/tmp/compass-wpt.sock"),
+            8000,
+        );
+        assert_eq!(
+            wss,
+            "wss::unix//web-platform.test:8889/tmp/compass-wpt.sock.8889/echo"
         );
         let alternate = rewrite_wpt_navigate(
             "http://www.web-platform.test:8001/common/blank.html",

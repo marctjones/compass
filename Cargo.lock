@@ -6946,7 +6946,7 @@ dependencies = [
 [[package]]
 name = "rigging"
 version = "0.2.0"
-source = "git+https://github.com/marctjones/rigging.git?rev=3d470c4a6297dd447662a8ffee2e50d139536229#3d470c4a6297dd447662a8ffee2e50d139536229"
+source = "git+https://github.com/marctjones/rigging.git?rev=5b38ba068e3e2d5aaae14e8bfb0f1ee581e704c1#5b38ba068e3e2d5aaae14e8bfb0f1ee581e704c1"
 dependencies = [
  "accesskit",
  "arti-client",
@@ -6971,7 +6971,7 @@ dependencies = [
  "log",
  "mime_guess",
  "raw-window-handle",
- "rigging-contract 0.1.0 (git+https://github.com/marctjones/rigging.git?rev=3d470c4a6297dd447662a8ffee2e50d139536229)",
+ "rigging-contract 0.1.0 (git+https://github.com/marctjones/rigging.git?rev=5b38ba068e3e2d5aaae14e8bfb0f1ee581e704c1)",
  "rustls",
  "rustls-pki-types",
  "servo",
@@ -7000,7 +7000,7 @@ dependencies = [
 [[package]]
 name = "rigging-contract"
 version = "0.1.0"
-source = "git+https://github.com/marctjones/rigging.git?rev=3d470c4a6297dd447662a8ffee2e50d139536229#3d470c4a6297dd447662a8ffee2e50d139536229"
+source = "git+https://github.com/marctjones/rigging.git?rev=5b38ba068e3e2d5aaae14e8bfb0f1ee581e704c1#5b38ba068e3e2d5aaae14e8bfb0f1ee581e704c1"
 dependencies = [
  "futures",
  "thiserror 2.0.28",

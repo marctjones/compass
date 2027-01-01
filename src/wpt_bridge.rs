@@ -7,8 +7,10 @@
 //! The runner connects to `127.0.0.1:<port>`. Compass browsing TCP stays
 //! under the Compass launch policy. This process does not turn TCP on.
 
+use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -317,10 +319,56 @@ fn wpt_front_path(launch: &BridgeLaunch) -> Option<(PathBuf, &'static str)> {
 
 /// Bind the pipe HTTP front and forward browser HTTP to local wptserve.
 ///
-/// Concurrent fetches need a listener, so this front uses a local socket that
-/// Rigging pipe navigation accepts. Compass still opens the pipe egress only.
+/// The front is a named pipe (FIFO). One request is served at a time.
 pub fn start_wpt_pipe_front(pipe: &Path, port: u16) -> io::Result<()> {
-    start_wpt_unix_front(pipe, port)
+    let _ = std::fs::remove_file(pipe);
+    let status = Command::new("mkfifo").arg(pipe).status()?;
+    if !status.success() {
+        return Err(io::Error::other("mkfifo failed"));
+    }
+    if !std::fs::metadata(pipe)?.file_type().is_fifo() {
+        return Err(io::Error::other("pipe front is not a named pipe"));
+    }
+    log::info!("WPT pipe HTTP front listening");
+    let pipe = pipe.to_path_buf();
+    thread::spawn(move || {
+        if let Err(error) = serve_pipe_http(&pipe, port) {
+            log::warn!("WPT pipe HTTP front ended: {error}");
+        }
+    });
+    Ok(())
+}
+
+fn serve_pipe_http(pipe: &Path, port: u16) -> io::Result<()> {
+    loop {
+        let mut reader = OpenOptions::new().read(true).open(pipe)?;
+        let mut request = Vec::new();
+        reader.read_to_end(&mut request)?;
+        drop(reader);
+        if request.is_empty() {
+            continue;
+        }
+        match forward_pipe_http_to_wptserve(&request, port) {
+            Ok(response) => {
+                let mut writer = OpenOptions::new().write(true).open(pipe)?;
+                writer.write_all(&response)?;
+                writer.flush()?;
+            }
+            Err(error) => {
+                log::warn!("WPT pipe HTTP front connection ended: {error}");
+            }
+        }
+    }
+}
+
+fn forward_pipe_http_to_wptserve(request: &[u8], port: u16) -> io::Result<Vec<u8>> {
+    let mut tcp = TcpStream::connect(("127.0.0.1", port))?;
+    tcp.write_all(request)?;
+    tcp.flush()?;
+    tcp.shutdown(Shutdown::Write)?;
+    let mut response = Vec::new();
+    tcp.read_to_end(&mut response)?;
+    Ok(response)
 }
 
 /// Bind the Unix HTTP front and forward browser HTTP to local wptserve.
@@ -833,18 +881,28 @@ mod tests {
         let _ = std::fs::remove_file(&pipe);
         start_wpt_pipe_front(&pipe, port).unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
-        let mut client = loop {
-            match UnixStream::connect(&pipe) {
-                Ok(stream) => break stream,
-                Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
-                Err(error) => panic!("pipe front did not accept: {error}"),
+        while Instant::now() < deadline {
+            if pipe.exists()
+                && std::fs::metadata(&pipe)
+                    .map(|metadata| metadata.file_type().is_fifo())
+                    .unwrap_or(false)
+            {
+                break;
             }
-        };
-        client
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            std::fs::metadata(&pipe).unwrap().file_type().is_fifo(),
+            "pipe front is not a named pipe"
+        );
+        let mut writer = OpenOptions::new().write(true).open(&pipe).unwrap();
+        writer
             .write_all(b"GET /js/builtins/Math.max.html HTTP/1.1\r\nHost: web-platform.test:8000\r\nConnection: close\r\n\r\n")
             .unwrap();
+        drop(writer);
+        let mut reader = OpenOptions::new().read(true).open(&pipe).unwrap();
         let mut response = Vec::new();
-        client.read_to_end(&mut response).unwrap();
+        reader.read_to_end(&mut response).unwrap();
         let text = String::from_utf8_lossy(&response);
         assert!(text.contains("200 OK"), "{text}");
         assert!(text.ends_with("ok"), "{text}");

@@ -491,6 +491,10 @@ impl CompassChrome {
                             commands.push(ChromeCommand::Stop);
                             ui.close();
                         }
+                        if ui.button("New identity").clicked() {
+                            commands.push(ChromeCommand::NewIdentity);
+                            ui.close();
+                        }
                         ui.separator();
                         ui.label("History");
                         if self.history.is_empty() {
@@ -654,6 +658,10 @@ impl CompassChrome {
                         line.push_str(" · ");
                         line.push_str(&self.download_note);
                     }
+                    if policy.tor {
+                        line.push_str(" · ");
+                        line.push_str(&tor_status_note());
+                    }
                     ui.label(egui::RichText::new(line).small().color(quiet_text(ui)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if !view.load_error.is_empty() {
@@ -766,6 +774,14 @@ impl CompassChrome {
                     }
 
                     group_label(ui, "Anonymous");
+                    ui.label(
+                        egui::RichText::new(tor_status_note())
+                            .small()
+                            .color(quiet_text(ui)),
+                    );
+                    if ui.button("New identity").clicked() {
+                        commands.push(ChromeCommand::NewIdentity);
+                    }
                     if let Some(on) = policy_row(ui, "Tor", policy.tor, true) {
                         commands.push(ChromeCommand::SetEgress {
                             name: "tor".into(),
@@ -943,7 +959,13 @@ impl CompassChrome {
                             open_saved = Some(path.clone());
                         }
                     }
-                    if ui.button(if dialog.saved.is_some() { "Close" } else { "Cancel" }).clicked()
+                    if ui
+                        .button(if dialog.saved.is_some() {
+                            "Close"
+                        } else {
+                            "Cancel"
+                        })
+                        .clicked()
                     {
                         close = true;
                     }
@@ -954,7 +976,11 @@ impl CompassChrome {
             close = true;
         }
         if close {
-            if self.download.as_ref().is_some_and(|dialog| dialog.saved.is_none()) {
+            if self
+                .download
+                .as_ref()
+                .is_some_and(|dialog| dialog.saved.is_none())
+            {
                 rigging::clear_pending_download();
             }
             self.download = None;
@@ -1015,7 +1041,11 @@ fn download_directories(directory: &std::path::Path) -> Vec<(String, PathBuf)> {
             }
         }
     }
-    dirs.sort_by(|left, right| left.0.to_ascii_lowercase().cmp(&right.0.to_ascii_lowercase()));
+    dirs.sort_by(|left, right| {
+        left.0
+            .to_ascii_lowercase()
+            .cmp(&right.0.to_ascii_lowercase())
+    });
     dirs
 }
 
@@ -1032,6 +1062,29 @@ fn save_download(dialog: &DownloadSave) -> Result<PathBuf, String> {
 
 fn file_url_for_path(path: &std::path::Path) -> String {
     format!("file://{}", path.display())
+}
+
+/// Tor bootstrap, identity, and per-site isolation ids Rigging reports.
+pub(crate) fn tor_status_note() -> String {
+    let status = rigging::tor_status();
+    let ready = if status.ready {
+        "ready"
+    } else if status.bootstrapped {
+        "starting"
+    } else {
+        "idle"
+    };
+    if status.circuits.is_empty() {
+        format!("Tor {ready} · identity {}", status.identity)
+    } else {
+        let circuits = status
+            .circuits
+            .iter()
+            .map(|circuit| format!("{} {}", circuit.host, circuit.isolation))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        format!("Tor {ready} · identity {} · {circuits}", status.identity)
+    }
 }
 
 /// Short status for the live policy. The address bar still names the egress used.
@@ -1170,5 +1223,13 @@ mod tests {
         let line = status_line(&Policy::compass());
         assert!(line.contains("TCP off"));
         assert!(line.contains("sticky host on"));
+    }
+
+    #[test]
+    fn tor_status_note_names_identity_without_a_client_ip() {
+        let note = tor_status_note();
+        assert!(note.starts_with("Tor "));
+        assert!(note.contains("identity"));
+        assert!(!note.contains("127.0.0.1"));
     }
 }

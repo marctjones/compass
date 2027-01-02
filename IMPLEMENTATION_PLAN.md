@@ -40,6 +40,8 @@ The window on this landing:
 - `compass` opens a headed window with Back, Forward, Reload, Stop, tabs, a URL bar, a TCP switch, sticky host, view-source, and a readout of which transports are on or off. The wheel scrolls the page. Alert, confirm, prompt, and select dropdowns show in the window.
 - Go lists recent visits. History and cookies stay on this machine across launches unless a privacy setting clears them.
 - A document the engine would not render opens a save dialog. The download uses the egress already chosen for that load.
+- Go and the policy inspector can request a new identity. The status line shows Tor readiness, identity, and the isolation id Rigging assigned to each site.
+- Default privacy settings apply a normalized user agent, fingerprint resistance, and third-party cookie blocking on live loads.
 - The address bar, link hover, and view-source show the egress actually used
 - Sticky host starts on. A host stays on the egress first used for that host
 - TCP starts off. Ordinary HTTP and HTTPS leave through Tor. `.onion` stays on Tor when TCP is on
@@ -55,7 +57,7 @@ The window on this landing:
 Still open on Compass:
 
 - Remove leftover `src/transport.rs` Direct/Tor mode and Corsair process start. The window policy does not use that module
-- Privacy chrome beyond the TCP switch: tracker list, fingerprint resistance applied in the engine, bookmarks, Tor identity UI
+- Privacy chrome beyond the TCP switch: tracker list and bookmarks
 - Cookie isolation by egress waits on Rigging #29
 
 ## What Compass uses from Servo
@@ -91,9 +93,9 @@ Compass does not use servoshell chrome. The toolbar, tabs, and bookmarks stay in
 ### Privacy and chrome
 
 - [ ] Pass the tracker filter into Rigging. The current blocklist is a small hardcoded set
-- [ ] Apply fingerprint resistance in the engine. The settings object alone does not change a page
+- [x] Apply fingerprint resistance in the engine. The settings object alone does not change a page
 - [ ] Tabs, bookmarks, settings, and privacy indicators
-- [ ] New identity and circuit display on the Rigging Tor plugin, not a new Corsair protocol
+- [x] New identity and circuit display on the Rigging Tor plugin, not a new Corsair protocol
 - [ ] Cookie and cache isolation by egress, after Rigging #29
 
 ### Not Compass work

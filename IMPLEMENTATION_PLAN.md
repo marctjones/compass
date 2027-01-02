@@ -39,6 +39,7 @@ The window on this landing:
 
 - `compass` opens a headed window with Back, Forward, Reload, Stop, tabs, a URL bar, a TCP switch, sticky host, view-source, and a readout of which transports are on or off. The wheel scrolls the page. Alert, confirm, prompt, and select dropdowns show in the window.
 - Go lists recent visits. History and cookies stay on this machine across launches unless a privacy setting clears them.
+- A document the engine would not render opens a save dialog. The download uses the egress already chosen for that load.
 - The address bar, link hover, and view-source show the egress actually used
 - Sticky host starts on. A host stays on the egress first used for that host
 - TCP starts off. Ordinary HTTP and HTTPS leave through Tor. `.onion` stays on Tor when TCP is on
@@ -54,7 +55,7 @@ The window on this landing:
 Still open on Compass:
 
 - Remove leftover `src/transport.rs` Direct/Tor mode and Corsair process start. The window policy does not use that module
-- Privacy chrome beyond the TCP switch: tracker list, fingerprint resistance applied in the engine, downloads, bookmarks, Tor identity UI
+- Privacy chrome beyond the TCP switch: tracker list, fingerprint resistance applied in the engine, bookmarks, Tor identity UI
 - Cookie isolation by egress waits on Rigging #29
 
 ## What Compass uses from Servo

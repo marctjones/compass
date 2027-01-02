@@ -37,6 +37,17 @@ pub struct CompassChrome {
     last_view_url: String,
     data_dir: Option<PathBuf>,
     history: Vec<HistoryEntry>,
+    download_seen: u64,
+    download: Option<DownloadSave>,
+    download_note: String,
+}
+
+struct DownloadSave {
+    pending: rigging::PendingDownload,
+    directory: PathBuf,
+    filename: String,
+    error: String,
+    saved: Option<PathBuf>,
 }
 
 impl CompassChrome {
@@ -72,7 +83,29 @@ impl CompassChrome {
             last_view_url: start_url,
             data_dir,
             history,
+            download_seen: 0,
+            download: None,
+            download_note: String::new(),
         }
+    }
+
+    fn poll_download(&mut self, ui: &egui::Ui) {
+        let Some(pending) = rigging::pending_download() else {
+            return;
+        };
+        if pending.id == self.download_seen {
+            return;
+        }
+        self.download_seen = pending.id;
+        self.download_note.clear();
+        self.download = Some(DownloadSave {
+            filename: pending.filename.clone(),
+            directory: default_download_dir(),
+            pending,
+            error: String::new(),
+            saved: None,
+        });
+        ui.ctx().request_repaint();
     }
 
     fn remember_visit(&mut self, view: &ChromeView) {
@@ -616,11 +649,12 @@ impl CompassChrome {
             .frame(bar_frame(ui))
             .show_inside(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(status_line(policy))
-                            .small()
-                            .color(quiet_text(ui)),
-                    );
+                    let mut line = status_line(policy);
+                    if !self.download_note.is_empty() {
+                        line.push_str(" · ");
+                        line.push_str(&self.download_note);
+                    }
+                    ui.label(egui::RichText::new(line).small().color(quiet_text(ui)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if !view.load_error.is_empty() {
                             ui.label(
@@ -836,6 +870,96 @@ impl CompassChrome {
                 });
             });
     }
+
+    fn draw_download(&mut self, ui: &mut egui::Ui, commands: &mut Vec<ChromeCommand>) {
+        let Some(dialog) = self.download.as_mut() else {
+            return;
+        };
+        let mut close = false;
+        let mut open_saved = None;
+        egui::Window::new("Save download")
+            .collapsible(false)
+            .resizable(true)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ui.ctx(), |ui| {
+                ui.set_min_width(440.0);
+                ui.label(format!(
+                    "This file used {}. Choose where to save it.",
+                    dialog.pending.egress
+                ));
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(dialog.directory.display().to_string())
+                        .small()
+                        .color(quiet_text(ui)),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Up").clicked() {
+                        if let Some(parent) = dialog.directory.parent() {
+                            dialog.directory = parent.to_path_buf();
+                            dialog.error.clear();
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        for (name, path) in download_directories(&dialog.directory) {
+                            if ui.button(name).clicked() {
+                                dialog.directory = path;
+                                dialog.error.clear();
+                            }
+                        }
+                    });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label("Name");
+                    ui.text_edit_singleline(&mut dialog.filename);
+                });
+                if !dialog.error.is_empty() {
+                    ui.label(
+                        egui::RichText::new(&dialog.error)
+                            .small()
+                            .color(ui.visuals().error_fg_color),
+                    );
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if dialog.saved.is_none() && ui.button("Save").clicked() {
+                        match save_download(dialog) {
+                            Ok(path) => {
+                                dialog.saved = Some(path);
+                                dialog.error.clear();
+                                self.download_note = "Download finished".into();
+                                rigging::clear_pending_download();
+                            }
+                            Err(error) => dialog.error = error,
+                        }
+                    }
+                    if let Some(path) = dialog.saved.as_ref() {
+                        ui.label("Download finished");
+                        if ui.button("Open").clicked() {
+                            open_saved = Some(path.clone());
+                        }
+                    }
+                    if ui.button(if dialog.saved.is_some() { "Close" } else { "Cancel" }).clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+        if let Some(path) = open_saved {
+            commands.push(ChromeCommand::Navigate(file_url_for_path(&path)));
+            close = true;
+        }
+        if close {
+            if self.download.as_ref().is_some_and(|dialog| dialog.saved.is_none()) {
+                rigging::clear_pending_download();
+            }
+            self.download = None;
+        }
+    }
 }
 
 impl HostChrome for CompassChrome {
@@ -860,14 +984,54 @@ impl HostChrome for CompassChrome {
 
     fn draw_frame(&mut self, ui: &mut egui::Ui, view: &ChromeView) -> Vec<ChromeCommand> {
         let mut policy = self.sync_view(ui, view);
+        self.poll_download(ui);
         let mut commands = Vec::new();
         self.apply_shortcuts(ui, view, &mut commands);
         self.draw_command_bar(ui, view, &policy, &mut commands);
         self.draw_status(ui, view, &policy);
         self.draw_source(ui);
         self.draw_inspector(ui, &mut policy, &mut commands);
+        self.draw_download(ui, &mut commands);
         commands
     }
+}
+
+fn default_download_dir() -> PathBuf {
+    dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+fn download_directories(directory: &std::path::Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut dirs = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                dirs.push((format!("{name}/"), path));
+            }
+        }
+    }
+    dirs.sort_by(|left, right| left.0.to_ascii_lowercase().cmp(&right.0.to_ascii_lowercase()));
+    dirs
+}
+
+fn save_download(dialog: &DownloadSave) -> Result<PathBuf, String> {
+    let name = dialog.filename.trim();
+    if name.is_empty() || name.contains('/') || name.contains('\\') {
+        return Err("Choose a file name without a path.".into());
+    }
+    std::fs::create_dir_all(&dialog.directory).map_err(|error| error.to_string())?;
+    let path = dialog.directory.join(name);
+    std::fs::write(&path, &dialog.pending.bytes).map_err(|error| error.to_string())?;
+    Ok(path)
+}
+
+fn file_url_for_path(path: &std::path::Path) -> String {
+    format!("file://{}", path.display())
 }
 
 /// Short status for the live policy. The address bar still names the egress used.

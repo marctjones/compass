@@ -37,7 +37,7 @@ Upstream Servo `WebViewDelegate::load_web_resource` and `NetworkManager` are not
 
 The window on this landing:
 
-- `compass` opens a headed window with Back, Reload, a URL bar, a TCP switch, sticky host, view-source, and a readout of which transports are on or off
+- `compass` opens a headed window with Back, Forward, Reload, a URL bar, a TCP switch, sticky host, view-source, and a readout of which transports are on or off. The wheel scrolls the page. Alert, confirm, prompt, and select dropdowns show in the window.
 - The address bar, link hover, and view-source show the egress actually used
 - Sticky host starts on. A host stays on the egress first used for that host
 - TCP starts off. Ordinary HTTP and HTTPS leave through Tor. `.onion` stays on Tor when TCP is on

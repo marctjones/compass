@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Compass toolbar: URL bar, back, reload, TCP switch, sticky host, view-source,
-//! and a readout of which transports the current policy has on or off.
+//! Compass toolbar: URL bar, back, forward, reload, TCP switch, sticky host,
+//! view-source, and a readout of which transports the current policy has on or off.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -160,13 +160,19 @@ impl HostChrome for CompassChrome {
             {
                 commands.push(ChromeCommand::Back);
             }
+            if ui
+                .add_enabled(view.can_go_forward, egui::Button::new("Forward"))
+                .clicked()
+            {
+                commands.push(ChromeCommand::Forward);
+            }
             if ui.button("Reload").clicked() {
                 commands.push(ChromeCommand::Reload);
             }
 
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.location)
-                    .desired_width((ui.available_width() - 280.0).max(120.0))
+                    .desired_width((ui.available_width() - 340.0).max(120.0))
                     .hint_text("Enter a URL"),
             );
             if edit.changed() {

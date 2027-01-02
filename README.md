@@ -76,13 +76,17 @@ doh_server = "https://cloudflare-dns.com/dns-query"
 
 ### Running
 
-`compass` opens a window with TCP off. Ordinary pages leave through Tor.
-The toolbar has Back, Forward, Reload, the URL bar, a TCP switch, sticky host,
-and view-source. The wheel scrolls the page. Alert, confirm, prompt, and
-`<select>` dropdowns appear in the window and wait for the user. The address
-bar, link hover, and view-source show the egress actually used. A transport
-readout lists file, Tor, Unix, pipe, TCP, UDP, and WebRTC as on or off from
-the current policy. Sticky host starts on.
+`compass` opens a window with TCP and UDP off, and with file, Tor, and Unix on.
+Ordinary pages leave through Tor. The toolbar has Back, Forward, Reload, the
+URL bar, sticky host, and view-source. Egress, protocol, and security rows
+turn file, Tor, Unix, pipe, TCP, UDP, WebRTC, http, https, ws, and wss on or
+off, and keep the HTTPS and WSS secure sessions on unless the user turns them
+off. A switch that is off stays off and is not used as a fallback. Turning
+https off refuses an https load. The wheel scrolls the page. Alert, confirm,
+prompt, and `<select>` dropdowns appear in the window and wait for the user.
+A failed document load is named in the toolbar. The address bar, link hover,
+and view-source show the egress actually used. A transport readout lists the
+current policy. Sticky host starts on.
 
 ```bash
 # Open the Compass window with TCP off

@@ -54,11 +54,17 @@ pub fn compass_policy(config: &CompassConfig, options: &LaunchOptions) -> Policy
     policy.tcp = options.tcp.unwrap_or(config.transport.tcp);
     policy.tor = options.tor.unwrap_or(config.transport.tor);
     policy.udp = config.transport.udp;
-    policy.webrtc = false;
+    policy.webrtc = config.transport.webrtc;
     policy.file = config.transport.file;
     policy.unix = config.transport.unix;
     policy.pipe = config.transport.pipe;
     policy.sticky_host = options.sticky_host.unwrap_or(config.transport.sticky_host);
+    policy.http = config.protocol.http;
+    policy.https = config.protocol.https;
+    policy.ws = config.protocol.ws;
+    policy.wss = config.protocol.wss;
+    policy.https_security = config.security.https;
+    policy.wss_security = config.security.wss;
     policy
 }
 
@@ -171,6 +177,12 @@ mod tests {
         assert!(!policy.webrtc);
         assert!(policy.sticky_host);
         assert!(!policy.pipe);
+        assert!(policy.http);
+        assert!(policy.https);
+        assert!(policy.ws);
+        assert!(policy.wss);
+        assert!(policy.https_security);
+        assert!(policy.wss_security);
     }
 
     #[test]

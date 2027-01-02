@@ -33,8 +33,10 @@
 //!
 //! # Features
 //!
-//! - **TCP switch**: The window starts with TCP off. Turning TCP on or off
-//!   changes the already-open window.
+//! - **Egress, protocol, and security switches**: The window starts with TCP,
+//!   UDP, and WebRTC off, and with file, Tor, and Unix on. Turning a switch
+//!   off keeps that egress or protocol off. HTTPS and WSS security stay on
+//!   unless the user turns them off.
 //! - **Tor**: With TCP off, ordinary HTTP and HTTPS leave through Tor.
 //!   `.onion` stays on Tor when TCP is on.
 //! - **Privacy by Default**: Fingerprint resistance, cookie isolation

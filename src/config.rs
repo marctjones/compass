@@ -29,6 +29,14 @@ pub struct CompassConfig {
     /// Per-transport switches. TCP starts off.
     #[serde(default)]
     pub transport: TransportConfig,
+
+    /// Inner protocol switches. All start on.
+    #[serde(default)]
+    pub protocol: ProtocolConfig,
+
+    /// HTTPS and WSS secure-session switches. Both start on.
+    #[serde(default)]
+    pub security: SecurityConfig,
 }
 
 impl Default for CompassConfig {
@@ -39,6 +47,8 @@ impl Default for CompassConfig {
             window: WindowConfig::default(),
             network: NetworkConfig::default(),
             transport: TransportConfig::default(),
+            protocol: ProtocolConfig::default(),
+            security: SecurityConfig::default(),
         }
     }
 }
@@ -73,6 +83,10 @@ pub struct TransportConfig {
     /// Keep a host on the egress first used for that host. On by default.
     #[serde(default = "default_true")]
     pub sticky_host: bool,
+
+    /// WebRTC stays off unless the user turns it on. UDP must also be on.
+    #[serde(default)]
+    pub webrtc: bool,
 }
 
 impl Default for TransportConfig {
@@ -85,6 +99,49 @@ impl Default for TransportConfig {
             unix: true,
             pipe: false,
             sticky_host: true,
+            webrtc: false,
+        }
+    }
+}
+
+/// Inner protocol switches. Turning one off refuses that scheme.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProtocolConfig {
+    #[serde(default = "default_true")]
+    pub http: bool,
+    #[serde(default = "default_true")]
+    pub https: bool,
+    #[serde(default = "default_true")]
+    pub ws: bool,
+    #[serde(default = "default_true")]
+    pub wss: bool,
+}
+
+impl Default for ProtocolConfig {
+    fn default() -> Self {
+        Self {
+            http: true,
+            https: true,
+            ws: true,
+            wss: true,
+        }
+    }
+}
+
+/// Secure-session switches for `https` and `wss`. Defaults stay secure.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityConfig {
+    #[serde(default = "default_true")]
+    pub https: bool,
+    #[serde(default = "default_true")]
+    pub wss: bool,
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            https: true,
+            wss: true,
         }
     }
 }
@@ -333,6 +390,13 @@ mod tests {
         assert!(!config.transport.udp);
         assert!(config.transport.sticky_host);
         assert!(!config.transport.pipe);
+        assert!(!config.transport.webrtc);
+        assert!(config.protocol.http);
+        assert!(config.protocol.https);
+        assert!(config.protocol.ws);
+        assert!(config.protocol.wss);
+        assert!(config.security.https);
+        assert!(config.security.wss);
     }
 
     #[test]
@@ -369,6 +433,9 @@ mod tests {
         .unwrap();
         assert!(config.transport.sticky_host);
         assert!(!config.transport.pipe);
+        assert!(config.protocol.https);
+        assert!(config.security.https);
+        assert!(config.security.wss);
     }
 
     #[test]

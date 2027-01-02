@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Compass toolbar: URL bar, back, forward, reload, TCP switch, sticky host,
-//! view-source, and a readout of which transports the current policy has on or off.
+//! Compass toolbar: URL bar, back, forward, reload, egress, protocol, and
+//! security switches, sticky host, view-source, load errors, and a readout of
+//! the current policy.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -85,12 +86,25 @@ impl CompassChrome {
         hover_chrome(&view.url, &view.url).unwrap_or_else(|| view.url.clone())
     }
 
-    fn persist_sticky(&self) {
+    fn persist_policy(&self, policy: &Policy) {
         let Some(path) = &self.config_path else {
             return;
         };
         let mut config = CompassConfig::load_or_default(path).unwrap_or_default();
-        config.transport.sticky_host = self.sticky_host;
+        config.transport.tcp = policy.tcp;
+        config.transport.tor = policy.tor;
+        config.transport.udp = policy.udp;
+        config.transport.file = policy.file;
+        config.transport.unix = policy.unix;
+        config.transport.pipe = policy.pipe;
+        config.transport.webrtc = policy.webrtc;
+        config.transport.sticky_host = policy.sticky_host;
+        config.protocol.http = policy.http;
+        config.protocol.https = policy.https;
+        config.protocol.ws = policy.ws;
+        config.protocol.wss = policy.wss;
+        config.security.https = policy.https_security;
+        config.security.wss = policy.wss_security;
         let _ = config.save(path);
     }
 
@@ -131,12 +145,26 @@ impl CompassChrome {
     }
 }
 
+fn toggle(ui: &mut egui::Ui, enabled: bool, name: &str) -> Option<bool> {
+    let mut on = enabled;
+    let label = if on {
+        format!("{name} on")
+    } else {
+        format!("{name} off")
+    };
+    if ui.checkbox(&mut on, label).changed() {
+        Some(on)
+    } else {
+        None
+    }
+}
+
 impl HostChrome for CompassChrome {
     fn toolbar_height(&self) -> f32 {
         if self.source_open {
-            332.0
+            420.0
         } else {
-            148.0
+            236.0
         }
     }
 
@@ -149,7 +177,7 @@ impl HostChrome for CompassChrome {
         if !self.location_dirty && self.location != address && !address.is_empty() {
             self.location = address;
         }
-        let policy = rigging::current_policy().unwrap_or_else(Policy::compass);
+        let mut policy = rigging::current_policy().unwrap_or_else(Policy::compass);
         self.sticky_host = policy.sticky_host;
 
         let mut commands = Vec::new();
@@ -172,7 +200,7 @@ impl HostChrome for CompassChrome {
 
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.location)
-                    .desired_width((ui.available_width() - 340.0).max(120.0))
+                    .desired_width((ui.available_width() - 220.0).max(120.0))
                     .hint_text("Enter a URL"),
             );
             if edit.changed() {
@@ -186,18 +214,13 @@ impl HostChrome for CompassChrome {
                 commands.push(ChromeCommand::Navigate(self.location.clone()));
             }
 
-            let mut tcp = view.tcp;
-            let tcp_label = if tcp { "TCP on" } else { "TCP off" };
-            if ui.checkbox(&mut tcp, tcp_label).changed() {
-                commands.push(ChromeCommand::SetTcp(tcp));
-            }
-
             let mut sticky = self.sticky_host;
             let sticky_label = if sticky { "Sticky on" } else { "Sticky off" };
             if ui.checkbox(&mut sticky, sticky_label).changed() {
                 self.sticky_host = sticky;
                 commands.push(ChromeCommand::SetStickyHost(sticky));
-                self.persist_sticky();
+                policy.sticky_host = sticky;
+                self.persist_policy(&policy);
             }
 
             if ui.button("Source").clicked() {
@@ -207,6 +230,127 @@ impl HostChrome for CompassChrome {
                 } else {
                     self.open_source();
                 }
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Egress");
+            if let Some(on) = toggle(ui, policy.file, "File") {
+                commands.push(ChromeCommand::SetProtocol {
+                    name: "file".into(),
+                    on,
+                });
+                policy.file = on;
+                self.persist_policy(&policy);
+            }
+            if let Some(on) = toggle(ui, policy.tor, "Tor") {
+                commands.push(ChromeCommand::SetEgress {
+                    name: "tor".into(),
+                    on,
+                });
+                policy.tor = on;
+                self.persist_policy(&policy);
+            }
+            if let Some(on) = toggle(ui, policy.unix, "Unix") {
+                commands.push(ChromeCommand::SetEgress {
+                    name: "unix".into(),
+                    on,
+                });
+                policy.unix = on;
+                self.persist_policy(&policy);
+            }
+            if let Some(on) = toggle(ui, policy.pipe, "pipe") {
+                commands.push(ChromeCommand::SetEgress {
+                    name: "pipe".into(),
+                    on,
+                });
+                policy.pipe = on;
+                self.persist_policy(&policy);
+            }
+            if let Some(on) = toggle(ui, policy.tcp, "TCP") {
+                commands.push(ChromeCommand::SetTcp(on));
+                policy.tcp = on;
+                self.persist_policy(&policy);
+            }
+            if let Some(on) = toggle(ui, policy.udp, "UDP") {
+                commands.push(ChromeCommand::SetEgress {
+                    name: "udp".into(),
+                    on,
+                });
+                policy.udp = on;
+                self.persist_policy(&policy);
+            }
+            if let Some(on) = toggle(ui, policy.webrtc, "WebRTC") {
+                commands.push(ChromeCommand::SetEgress {
+                    name: "webrtc".into(),
+                    on,
+                });
+                policy.webrtc = on;
+                self.persist_policy(&policy);
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Protocol");
+            if let Some(on) = toggle(ui, policy.http, "http") {
+                commands.push(ChromeCommand::SetProtocol {
+                    name: "http".into(),
+                    on,
+                });
+                policy.http = on;
+                self.persist_policy(&policy);
+            }
+            if let Some(on) = toggle(ui, policy.https, "https") {
+                commands.push(ChromeCommand::SetProtocol {
+                    name: "https".into(),
+                    on,
+                });
+                policy.https = on;
+                self.persist_policy(&policy);
+            }
+            if let Some(on) = toggle(ui, policy.ws, "ws") {
+                commands.push(ChromeCommand::SetProtocol {
+                    name: "ws".into(),
+                    on,
+                });
+                policy.ws = on;
+                self.persist_policy(&policy);
+            }
+            if let Some(on) = toggle(ui, policy.wss, "wss") {
+                commands.push(ChromeCommand::SetProtocol {
+                    name: "wss".into(),
+                    on,
+                });
+                policy.wss = on;
+                self.persist_policy(&policy);
+            }
+            if let Some(on) = toggle(ui, policy.file, "file") {
+                commands.push(ChromeCommand::SetProtocol {
+                    name: "file".into(),
+                    on,
+                });
+                policy.file = on;
+                self.persist_policy(&policy);
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Security");
+            if let Some(on) = toggle(ui, policy.https_security, "https") {
+                commands.push(ChromeCommand::SetSecurity {
+                    name: "https".into(),
+                    on,
+                });
+                policy.https_security = on;
+                self.persist_policy(&policy);
+            }
+            if let Some(on) = toggle(ui, policy.wss_security, "wss") {
+                commands.push(ChromeCommand::SetSecurity {
+                    name: "wss".into(),
+                    on,
+                });
+                policy.wss_security = on;
+                self.persist_policy(&policy);
             }
         });
 
@@ -254,7 +398,7 @@ impl HostChrome for CompassChrome {
 /// Visible on/off marks for the transports Compass policy controls.
 pub(crate) fn transport_readout(policy: &Policy) -> String {
     format!(
-        "file {}  Tor {}  Unix {}  pipe {}  TCP {}  UDP {}  WebRTC {}",
+        "file {}  Tor {}  Unix {}  pipe {}  TCP {}  UDP {}  WebRTC {}  http {}  https {}  ws {}  wss {}  https security {}  wss security {}",
         on_off(policy.file),
         on_off(policy.tor),
         on_off(policy.unix),
@@ -262,6 +406,12 @@ pub(crate) fn transport_readout(policy: &Policy) -> String {
         on_off(policy.tcp),
         on_off(policy.udp),
         on_off(policy.webrtc),
+        on_off(policy.http),
+        on_off(policy.https),
+        on_off(policy.ws),
+        on_off(policy.wss),
+        on_off(policy.https_security),
+        on_off(policy.wss_security),
     )
 }
 
@@ -321,7 +471,7 @@ mod tests {
         let readout = transport_readout(&Policy::compass());
         assert_eq!(
             readout,
-            "file on  Tor on  Unix on  pipe off  TCP off  UDP off  WebRTC off"
+            "file on  Tor on  Unix on  pipe off  TCP off  UDP off  WebRTC off  http on  https on  ws on  wss on  https security on  wss security on"
         );
     }
 
@@ -335,9 +485,11 @@ mod tests {
         policy.pipe = true;
         policy.udp = true;
         policy.webrtc = true;
+        policy.https = false;
+        policy.https_security = false;
         assert_eq!(
             transport_readout(&policy),
-            "file off  Tor off  Unix off  pipe on  TCP on  UDP on  WebRTC on"
+            "file off  Tor off  Unix off  pipe on  TCP on  UDP on  WebRTC on  http on  https off  ws on  wss on  https security off  wss security on"
         );
         policy.tcp = false;
         assert!(transport_readout(&policy).contains("TCP off"));

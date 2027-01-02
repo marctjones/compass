@@ -12,7 +12,7 @@ repository = "https://github.com/marctjones/compass"
 
 [dependencies]
 # Networking and Servo hosting stay in Rigging. Tor is in-process Arti there.
-rigging = { git = "https://github.com/marctjones/rigging.git", rev = "134cc076522c7ba170e01805a4c305dbfbe0f139", default-features = false, features = ["unix", "tcp", "tor", "servo"] }
+rigging = { git = "https://github.com/marctjones/rigging.git", rev = "8ccc7edb326fac1da1aada9521d375fefaeb646e", default-features = false, features = ["unix", "tcp", "tor", "servo"] }
 
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }

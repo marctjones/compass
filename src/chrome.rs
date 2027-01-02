@@ -1145,6 +1145,7 @@ fn on_off(enabled: bool) -> &'static str {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn normalize_location(input: &str) -> String {
     resolve_address_bar(input, &Policy::compass())
 }

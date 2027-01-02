@@ -33,6 +33,7 @@ pub struct CompassChrome {
     source_rx: Option<Receiver<Result<(String, String), String>>>,
     config_path: Option<PathBuf>,
     chrome_by_stored: HashMap<String, String>,
+    last_view_url: String,
 }
 
 impl CompassChrome {
@@ -45,8 +46,9 @@ impl CompassChrome {
         config: CompassConfig,
         config_path: Option<PathBuf>,
     ) -> Self {
+        let start_url = start_url.into();
         Self {
-            location: start_url.into(),
+            location: start_url.clone(),
             location_dirty: false,
             hover: String::new(),
             sticky_host: config.transport.sticky_host,
@@ -59,6 +61,7 @@ impl CompassChrome {
             source_rx: None,
             config_path,
             chrome_by_stored: HashMap::new(),
+            last_view_url: start_url,
         }
     }
 
@@ -188,6 +191,21 @@ impl CompassChrome {
             if (command && input.key_pressed(egui::Key::R)) || input.key_pressed(egui::Key::F5) {
                 commands.push(ChromeCommand::Reload);
             }
+            if command && input.key_pressed(egui::Key::T) {
+                commands.push(ChromeCommand::NewTab);
+            }
+            if command && input.key_pressed(egui::Key::W) && view.tabs.len() > 1 {
+                commands.push(ChromeCommand::CloseTab);
+            }
+            if command && input.key_pressed(egui::Key::Tab) && view.tabs.len() > 1 {
+                let current = view.tabs.iter().position(|tab| tab.active).unwrap_or(0);
+                let next = if input.modifiers.shift {
+                    (current + view.tabs.len() - 1) % view.tabs.len()
+                } else {
+                    (current + 1) % view.tabs.len()
+                };
+                commands.push(ChromeCommand::SelectTab(next));
+            }
             if input.key_pressed(egui::Key::Escape) && view.loading && !wants_keyboard {
                 commands.push(ChromeCommand::Stop);
             }
@@ -216,6 +234,13 @@ impl CompassChrome {
         self.poll_source();
         if self.source_rx.is_some() {
             ui.ctx().request_repaint();
+        }
+        if self.last_view_url != view.url {
+            self.last_view_url = view.url.clone();
+            self.location_dirty = false;
+            if self.source_open {
+                self.close_source();
+            }
         }
         let address = self.address_bar_url(view);
         if !self.location_dirty && self.location != address && !address.is_empty() {
@@ -347,6 +372,17 @@ impl CompassChrome {
             .show_inside(ui, |ui| {
                 egui::MenuBar::new().ui(ui, |ui| {
                     ui.menu_button("File", |ui| {
+                        if ui.button("New tab").clicked() {
+                            commands.push(ChromeCommand::NewTab);
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(view.tabs.len() > 1, egui::Button::new("Close tab"))
+                            .clicked()
+                        {
+                            commands.push(ChromeCommand::CloseTab);
+                            ui.close();
+                        }
                         if ui.button("Open location").clicked() {
                             self.focus_address = true;
                             ui.close();
@@ -424,6 +460,8 @@ impl CompassChrome {
                     });
                 });
                 ui.add_space(4.0);
+                self.draw_tabs(ui, view, commands);
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if nav_button(ui, view.can_go_back, "Back") {
@@ -474,6 +512,45 @@ impl CompassChrome {
                     }
                 });
             });
+    }
+
+    fn draw_tabs(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &ChromeView,
+        commands: &mut Vec<ChromeCommand>,
+    ) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (index, tab) in view.tabs.iter().enumerate() {
+                let label = if tab.title.is_empty() {
+                    "New tab"
+                } else {
+                    tab.title.as_str()
+                };
+                let selected = tab.active;
+                if ui
+                    .add(egui::Button::new(label).selected(selected).corner_radius(6))
+                    .clicked()
+                    && !selected
+                {
+                    commands.push(ChromeCommand::SelectTab(index));
+                }
+                if view.tabs.len() > 1
+                    && ui
+                        .add(egui::Button::new("×").small().corner_radius(6))
+                        .clicked()
+                {
+                    if !selected {
+                        commands.push(ChromeCommand::SelectTab(index));
+                    }
+                    commands.push(ChromeCommand::CloseTab);
+                }
+            }
+            if ui.button("New tab").clicked() {
+                commands.push(ChromeCommand::NewTab);
+            }
+        });
     }
 
     fn draw_status(&mut self, ui: &mut egui::Ui, view: &ChromeView, policy: &Policy) {
@@ -708,9 +785,9 @@ impl CompassChrome {
 impl HostChrome for CompassChrome {
     fn toolbar_height(&self) -> f32 {
         if self.source_open {
-            268.0
+            296.0
         } else {
-            88.0
+            116.0
         }
     }
 

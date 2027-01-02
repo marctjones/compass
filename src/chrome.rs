@@ -2,9 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Compass toolbar: URL bar, back, forward, reload, egress, protocol, and
-//! security switches, sticky host, view-source, load errors, and a readout of
-//! the current policy.
+//! Compass window chrome: command bar, toolbar, document frame, policy
+//! inspector, and status. Policy switches stay live. The document stays first.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,12 +15,17 @@ use rigging::{ChromeCommand, ChromeView, HostChrome, Policy};
 use crate::config::CompassConfig;
 use crate::source::{fetch_view_source, hover_chrome};
 
-/// Toolbar state owned by the Compass window.
+const ADDRESS_ID: &str = "compass-address";
+const INSPECTOR_WIDTH: f32 = 268.0;
+
+/// Window chrome owned by the Compass window.
 pub struct CompassChrome {
     location: String,
     location_dirty: bool,
     hover: String,
     sticky_host: bool,
+    inspector_open: bool,
+    focus_address: bool,
     source_open: bool,
     source_url: String,
     source_body: String,
@@ -46,6 +50,8 @@ impl CompassChrome {
             location_dirty: false,
             hover: String::new(),
             sticky_host: config.transport.sticky_host,
+            inspector_open: false,
+            focus_address: false,
             source_open: false,
             source_url: String::new(),
             source_body: String::new(),
@@ -143,91 +149,63 @@ impl CompassChrome {
             let _ = tx.send(fetch_view_source(&chrome_url));
         });
     }
-}
 
-fn accent(ui: &egui::Ui) -> egui::Color32 {
-    if ui.visuals().dark_mode {
-        egui::Color32::from_rgb(0x00, 0x78, 0xd4)
-    } else {
-        egui::Color32::from_rgb(0x00, 0x67, 0xc0)
+    fn close_source(&mut self) {
+        self.source_open = false;
+        self.source_rx = None;
     }
-}
 
-fn quiet_text(ui: &egui::Ui) -> egui::Color32 {
-    ui.visuals().weak_text_color()
-}
-
-fn nav_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> bool {
-    ui.add_enabled(enabled, egui::Button::new(label).corner_radius(6))
-        .clicked()
-}
-
-fn primary_button(ui: &mut egui::Ui, label: &str) -> bool {
-    ui.add(
-        egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
-            .fill(accent(ui))
-            .corner_radius(6),
-    )
-    .clicked()
-}
-
-fn toggle(ui: &mut egui::Ui, enabled: bool, name: &str) -> Option<bool> {
-    let label = if enabled {
-        format!("{name} on")
-    } else {
-        format!("{name} off")
-    };
-    let fill = if enabled {
-        accent(ui)
-    } else {
-        ui.visuals().widgets.inactive.bg_fill
-    };
-    let text = if enabled {
-        egui::Color32::WHITE
-    } else {
-        ui.visuals().text_color()
-    };
-    let response = ui.add(
-        egui::Button::new(egui::RichText::new(label).color(text))
-            .fill(fill)
-            .corner_radius(12)
-            .min_size(egui::vec2(0.0, 24.0)),
-    );
-    if response.clicked() {
-        Some(!enabled)
-    } else {
-        None
+    fn navigate(&mut self, commands: &mut Vec<ChromeCommand>) {
+        self.location = normalize_location(&self.location);
+        self.location_dirty = false;
+        commands.push(ChromeCommand::Navigate(self.location.clone()));
     }
-}
 
-fn group(ui: &mut egui::Ui, title: &str, add_toggles: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::NONE
-        .fill(ui.visuals().faint_bg_color)
-        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(8, 6))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new(title)
-                        .small()
-                        .color(quiet_text(ui)),
-                );
-                add_toggles(ui);
-            });
+    fn apply_shortcuts(
+        &mut self,
+        ui: &egui::Ui,
+        view: &ChromeView,
+        commands: &mut Vec<ChromeCommand>,
+    ) {
+        let wants_keyboard = ui.ctx().egui_wants_keyboard_input();
+        ui.input(|input| {
+            let command = input.modifiers.command || input.modifiers.ctrl;
+            if command && input.key_pressed(egui::Key::L) {
+                self.focus_address = true;
+            }
+            if input.modifiers.alt && input.key_pressed(egui::Key::D) {
+                self.focus_address = true;
+            }
+            if input.modifiers.alt && input.key_pressed(egui::Key::ArrowLeft) && view.can_go_back {
+                commands.push(ChromeCommand::Back);
+            }
+            if input.modifiers.alt
+                && input.key_pressed(egui::Key::ArrowRight)
+                && view.can_go_forward
+            {
+                commands.push(ChromeCommand::Forward);
+            }
+            if (command && input.key_pressed(egui::Key::R)) || input.key_pressed(egui::Key::F5) {
+                commands.push(ChromeCommand::Reload);
+            }
+            if command && input.key_pressed(egui::Key::U) {
+                if self.source_open {
+                    self.close_source();
+                } else {
+                    self.open_source();
+                }
+            }
+            if (command && input.key_pressed(egui::Key::Comma)) || input.key_pressed(egui::Key::F10)
+            {
+                self.inspector_open = !self.inspector_open;
+            }
+            if input.key_pressed(egui::Key::Escape) && self.inspector_open && !wants_keyboard {
+                self.inspector_open = false;
+            }
         });
-}
-
-impl HostChrome for CompassChrome {
-    fn toolbar_height(&self) -> f32 {
-        if self.source_open {
-            430.0
-        } else {
-            196.0
-        }
     }
 
-    fn draw(&mut self, ui: &mut egui::Ui, view: &ChromeView) -> Vec<ChromeCommand> {
+    fn sync_view(&mut self, ui: &egui::Ui, view: &ChromeView) -> Policy {
         self.poll_source();
         if self.source_rx.is_some() {
             ui.ctx().request_repaint();
@@ -236,236 +214,536 @@ impl HostChrome for CompassChrome {
         if !self.location_dirty && self.location != address && !address.is_empty() {
             self.location = address;
         }
-        let mut policy = rigging::current_policy().unwrap_or_else(Policy::compass);
+        let policy = rigging::current_policy().unwrap_or_else(Policy::compass);
         self.sticky_host = policy.sticky_host;
-
-        let mut commands = Vec::new();
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if nav_button(ui, view.can_go_back, "Back") {
-                commands.push(ChromeCommand::Back);
-            }
-            if nav_button(ui, view.can_go_forward, "Forward") {
-                commands.push(ChromeCommand::Forward);
-            }
-            if nav_button(ui, true, "Reload") {
-                commands.push(ChromeCommand::Reload);
-            }
-
-            ui.add_space(4.0);
-            let reserved = 196.0;
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.location)
-                    .desired_width((ui.available_width() - reserved).max(140.0))
-                    .hint_text("Search or enter a URL")
-                    .margin(egui::Margin::symmetric(10, 6))
-                    .font(egui::TextStyle::Body),
-            );
-            if edit.changed() {
-                self.location_dirty = true;
-            }
-            let go = primary_button(ui, "Go")
-                || (edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)));
-            if go {
-                self.location = normalize_location(&self.location);
-                self.location_dirty = false;
-                commands.push(ChromeCommand::Navigate(self.location.clone()));
-            }
-
-            if toggle(ui, self.sticky_host, "Sticky").is_some() {
-                let sticky = !self.sticky_host;
-                self.sticky_host = sticky;
-                commands.push(ChromeCommand::SetStickyHost(sticky));
-                policy.sticky_host = sticky;
-                self.persist_policy(&policy);
-            }
-
-            let source_label = if self.source_open { "Source on" } else { "Source" };
-            if ui
-                .add(egui::Button::new(source_label).corner_radius(6))
-                .clicked()
-            {
-                if self.source_open {
-                    self.source_open = false;
-                    self.source_rx = None;
-                } else {
-                    self.open_source();
-                }
-            }
-        });
-
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            group(ui, "Egress", |ui| {
-                if let Some(on) = toggle(ui, policy.file, "File") {
-                    commands.push(ChromeCommand::SetProtocol {
-                        name: "file".into(),
-                        on,
-                    });
-                    policy.file = on;
-                    self.persist_policy(&policy);
-                }
-                if let Some(on) = toggle(ui, policy.tor, "Tor") {
-                    commands.push(ChromeCommand::SetEgress {
-                        name: "tor".into(),
-                        on,
-                    });
-                    policy.tor = on;
-                    self.persist_policy(&policy);
-                }
-                if let Some(on) = toggle(ui, policy.unix, "Unix") {
-                    commands.push(ChromeCommand::SetEgress {
-                        name: "unix".into(),
-                        on,
-                    });
-                    policy.unix = on;
-                    self.persist_policy(&policy);
-                }
-                if let Some(on) = toggle(ui, policy.pipe, "pipe") {
-                    commands.push(ChromeCommand::SetEgress {
-                        name: "pipe".into(),
-                        on,
-                    });
-                    policy.pipe = on;
-                    self.persist_policy(&policy);
-                }
-                if let Some(on) = toggle(ui, policy.tcp, "TCP") {
-                    commands.push(ChromeCommand::SetTcp(on));
-                    policy.tcp = on;
-                    self.persist_policy(&policy);
-                }
-                if let Some(on) = toggle(ui, policy.udp, "UDP") {
-                    commands.push(ChromeCommand::SetEgress {
-                        name: "udp".into(),
-                        on,
-                    });
-                    policy.udp = on;
-                    self.persist_policy(&policy);
-                }
-                if let Some(on) = toggle(ui, policy.webrtc, "WebRTC") {
-                    commands.push(ChromeCommand::SetEgress {
-                        name: "webrtc".into(),
-                        on,
-                    });
-                    policy.webrtc = on;
-                    self.persist_policy(&policy);
-                }
-            });
-        });
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            group(ui, "Protocol", |ui| {
-                if let Some(on) = toggle(ui, policy.http, "http") {
-                    commands.push(ChromeCommand::SetProtocol {
-                        name: "http".into(),
-                        on,
-                    });
-                    policy.http = on;
-                    self.persist_policy(&policy);
-                }
-                if let Some(on) = toggle(ui, policy.https, "https") {
-                    commands.push(ChromeCommand::SetProtocol {
-                        name: "https".into(),
-                        on,
-                    });
-                    policy.https = on;
-                    self.persist_policy(&policy);
-                }
-                if let Some(on) = toggle(ui, policy.ws, "ws") {
-                    commands.push(ChromeCommand::SetProtocol {
-                        name: "ws".into(),
-                        on,
-                    });
-                    policy.ws = on;
-                    self.persist_policy(&policy);
-                }
-                if let Some(on) = toggle(ui, policy.wss, "wss") {
-                    commands.push(ChromeCommand::SetProtocol {
-                        name: "wss".into(),
-                        on,
-                    });
-                    policy.wss = on;
-                    self.persist_policy(&policy);
-                }
-                if let Some(on) = toggle(ui, policy.file, "file") {
-                    commands.push(ChromeCommand::SetProtocol {
-                        name: "file".into(),
-                        on,
-                    });
-                    policy.file = on;
-                    self.persist_policy(&policy);
-                }
-            });
-            group(ui, "Security", |ui| {
-                if let Some(on) = toggle(ui, policy.https_security, "https") {
-                    commands.push(ChromeCommand::SetSecurity {
-                        name: "https".into(),
-                        on,
-                    });
-                    policy.https_security = on;
-                    self.persist_policy(&policy);
-                }
-                if let Some(on) = toggle(ui, policy.wss_security, "wss") {
-                    commands.push(ChromeCommand::SetSecurity {
-                        name: "wss".into(),
-                        on,
-                    });
-                    policy.wss_security = on;
-                    self.persist_policy(&policy);
-                }
-            });
-        });
-
         self.hover = view.hover.clone();
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Hover").small().color(quiet_text(ui)));
-            if !self.hover.is_empty() {
-                ui.label(egui::RichText::new(&self.hover).small());
+        policy
+    }
+}
+
+fn quiet_text(ui: &egui::Ui) -> egui::Color32 {
+    ui.visuals().weak_text_color()
+}
+
+fn bar_frame(ui: &egui::Ui) -> egui::Frame {
+    egui::Frame::NONE
+        .fill(ui.visuals().panel_fill)
+        .inner_margin(egui::Margin::symmetric(10, 4))
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            ui.visuals().widgets.noninteractive.bg_stroke.color,
+        ))
+}
+
+fn inspector_frame(ui: &egui::Ui) -> egui::Frame {
+    egui::Frame::NONE
+        .fill(ui.visuals().window_fill)
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            ui.visuals().widgets.noninteractive.bg_stroke.color,
+        ))
+}
+
+fn nav_button(ui: &mut egui::Ui, enabled: bool, label: &str) -> bool {
+    ui.add_enabled(enabled, egui::Button::new(label).corner_radius(6))
+        .clicked()
+}
+
+fn policy_switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
+    let desired = egui::vec2(36.0, 18.0);
+    let (rect, mut response) = ui.allocate_exact_size(desired, egui::Sense::click());
+    if response.clicked() {
+        response.mark_changed();
+    }
+    if ui.is_rect_visible(rect) {
+        let how_on = ui.ctx().animate_bool_responsive(response.id, on);
+        let radius = 0.5 * rect.height();
+        let accent = if ui.visuals().dark_mode {
+            egui::Color32::from_rgb(0x00, 0x78, 0xd4)
+        } else {
+            egui::Color32::from_rgb(0x00, 0x67, 0xc0)
+        };
+        let fill = if on {
+            accent
+        } else if ui.visuals().dark_mode {
+            egui::Color32::from_rgb(0x5a, 0x5a, 0x5a)
+        } else {
+            egui::Color32::from_rgb(0xc5, 0xc5, 0xc8)
+        };
+        ui.painter().rect(
+            rect,
+            radius,
+            fill,
+            egui::Stroke::NONE,
+            egui::StrokeKind::Inside,
+        );
+        let knob_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
+        let knob = egui::pos2(knob_x, rect.center().y);
+        ui.painter()
+            .circle_filled(knob, radius - 2.0, egui::Color32::WHITE);
+    }
+    response
+}
+
+fn policy_row(ui: &mut egui::Ui, name: &str, enabled: bool, hard_off: bool) -> Option<bool> {
+    let mut on = enabled;
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.set_min_width(ui.available_width());
+        if ui
+            .add(egui::Label::new(name).sense(egui::Sense::click()))
+            .clicked()
+        {
+            on = !on;
+            changed = true;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if policy_switch(ui, on).clicked() {
+                on = !on;
+                changed = true;
             }
+            let state = if on { "On" } else { "Off" };
+            ui.label(egui::RichText::new(state).small().color(quiet_text(ui)));
         });
+    });
+    if hard_off && !on {
         ui.label(
-            egui::RichText::new(transport_readout(&policy))
+            egui::RichText::new("Off stays off for this load path")
                 .small()
                 .color(quiet_text(ui)),
         );
-        if !view.load_error.is_empty() {
-            ui.label(
-                egui::RichText::new(&view.load_error).color(ui.visuals().error_fg_color),
-            );
-        }
+    }
+    if changed {
+        Some(on)
+    } else {
+        None
+    }
+}
 
-        if self.source_open {
-            ui.add_space(8.0);
-            ui.separator();
-            ui.label(
-                egui::RichText::new(format!("view-source: {}", self.source_url))
-                    .small()
-                    .color(quiet_text(ui)),
-            );
-            if self.source_rx.is_some() {
-                ui.label("Loading source");
-            } else if !self.source_error.is_empty() {
-                ui.label(
-                    egui::RichText::new(&self.source_error).color(ui.visuals().error_fg_color),
-                );
-            } else {
-                egui::ScrollArea::vertical()
-                    .max_height(180.0)
-                    .show(ui, |ui| {
+fn group_label(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new(title).small().color(quiet_text(ui)));
+}
+
+impl CompassChrome {
+    fn draw_command_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &ChromeView,
+        policy: &Policy,
+        commands: &mut Vec<ChromeCommand>,
+    ) {
+        egui::Panel::top("compass-chrome")
+            .show_separator_line(false)
+            .frame(bar_frame(ui))
+            .show_inside(ui, |ui| {
+                egui::MenuBar::new().ui(ui, |ui| {
+                    ui.menu_button("File", |ui| {
+                        if ui.button("Open location").clicked() {
+                            self.focus_address = true;
+                            ui.close();
+                        }
+                        if ui.button("Quit").clicked() {
+                            commands.push(ChromeCommand::Quit);
+                            ui.close();
+                        }
+                    });
+                    ui.menu_button("Go", |ui| {
+                        if ui
+                            .add_enabled(view.can_go_back, egui::Button::new("Back"))
+                            .clicked()
+                        {
+                            commands.push(ChromeCommand::Back);
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(view.can_go_forward, egui::Button::new("Forward"))
+                            .clicked()
+                        {
+                            commands.push(ChromeCommand::Forward);
+                            ui.close();
+                        }
+                        if ui.button("Reload").clicked() {
+                            commands.push(ChromeCommand::Reload);
+                            ui.close();
+                        }
+                    });
+                    ui.menu_button("View", |ui| {
+                        let source_label = if self.source_open {
+                            "Hide source"
+                        } else {
+                            "View source"
+                        };
+                        if ui.button(source_label).clicked() {
+                            if self.source_open {
+                                self.close_source();
+                            } else {
+                                self.open_source();
+                            }
+                            ui.close();
+                        }
+                        let inspector_label = if self.inspector_open {
+                            "Hide policy"
+                        } else {
+                            "Policy inspector"
+                        };
+                        if ui.button(inspector_label).clicked() {
+                            self.inspector_open = !self.inspector_open;
+                            ui.close();
+                        }
+                    });
+                    ui.menu_button("Policy", |ui| {
+                        ui.label(
+                            egui::RichText::new(status_line(policy))
+                                .small()
+                                .color(quiet_text(ui)),
+                        );
+                        ui.separator();
+                        if ui.button("Open inspector").clicked() {
+                            self.inspector_open = true;
+                            ui.close();
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new("Compass").small().color(quiet_text(ui)));
+                    });
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if nav_button(ui, view.can_go_back, "Back") {
+                        commands.push(ChromeCommand::Back);
+                    }
+                    if nav_button(ui, view.can_go_forward, "Forward") {
+                        commands.push(ChromeCommand::Forward);
+                    }
+                    if nav_button(ui, true, "Reload") {
+                        commands.push(ChromeCommand::Reload);
+                    }
+                    ui.add_space(4.0);
+                    let reserved = 84.0;
+                    let address_id = egui::Id::new(ADDRESS_ID);
+                    if self.focus_address {
+                        ui.memory_mut(|memory| memory.request_focus(address_id));
+                        self.focus_address = false;
+                    }
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut self.location)
+                            .id(address_id)
+                            .desired_width((ui.available_width() - reserved).max(140.0))
+                            .hint_text("Enter a URL")
+                            .margin(egui::Margin::symmetric(10, 6))
+                            .font(egui::TextStyle::Body),
+                    );
+                    if edit.changed() {
+                        self.location_dirty = true;
+                    }
+                    let go =
+                        edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    if go {
+                        self.navigate(commands);
+                    }
+                    let policy_label = if self.inspector_open {
+                        "Hide"
+                    } else {
+                        "Policy"
+                    };
+                    if ui
+                        .add(egui::Button::new(policy_label).corner_radius(6))
+                        .clicked()
+                    {
+                        self.inspector_open = !self.inspector_open;
+                    }
+                });
+            });
+    }
+
+    fn draw_status(&mut self, ui: &mut egui::Ui, view: &ChromeView, policy: &Policy) {
+        egui::Panel::bottom("compass-status")
+            .exact_size(28.0)
+            .show_separator_line(false)
+            .frame(bar_frame(ui))
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(status_line(policy))
+                            .small()
+                            .color(quiet_text(ui)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if !view.load_error.is_empty() {
+                            ui.label(
+                                egui::RichText::new(&view.load_error)
+                                    .small()
+                                    .color(ui.visuals().error_fg_color),
+                            );
+                        } else if !self.hover.is_empty() {
+                            ui.label(egui::RichText::new(&self.hover).small());
+                        }
+                    });
+                });
+            });
+    }
+
+    fn draw_source(&mut self, ui: &mut egui::Ui) {
+        if !self.source_open {
+            return;
+        }
+        egui::Panel::bottom("compass-source")
+            .exact_size(180.0)
+            .show_separator_line(false)
+            .frame(inspector_frame(ui))
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Source").small().color(quiet_text(ui)));
+                    ui.label(egui::RichText::new(&self.source_url).small());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            self.close_source();
+                        }
+                    });
+                });
+                if self.source_rx.is_some() {
+                    ui.label("Loading source");
+                } else if !self.source_error.is_empty() {
+                    ui.label(
+                        egui::RichText::new(&self.source_error).color(ui.visuals().error_fg_color),
+                    );
+                } else {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.add(
                             egui::TextEdit::multiline(&mut self.source_body)
                                 .desired_width(ui.available_width())
                                 .font(egui::TextStyle::Monospace),
                         );
                     });
-            }
+                }
+            });
+    }
+
+    fn draw_inspector(
+        &mut self,
+        ui: &mut egui::Ui,
+        policy: &mut Policy,
+        commands: &mut Vec<ChromeCommand>,
+    ) {
+        if !self.inspector_open {
+            return;
         }
+        egui::Panel::right("compass-policy")
+            .exact_size(INSPECTOR_WIDTH)
+            .show_separator_line(false)
+            .frame(inspector_frame(ui))
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading("Policy");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            self.inspector_open = false;
+                        }
+                    });
+                });
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(
+                            "A switch that is off stays off. HTTPS is refused, not rewritten.",
+                        )
+                        .small()
+                        .color(quiet_text(ui)),
+                    )
+                    .wrap(),
+                );
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    group_label(ui, "Local");
+                    if let Some(on) = policy_row(ui, "File", policy.file, true) {
+                        commands.push(ChromeCommand::SetProtocol {
+                            name: "file".into(),
+                            on,
+                        });
+                        policy.file = on;
+                        self.persist_policy(policy);
+                    }
+                    if let Some(on) = policy_row(ui, "Unix", policy.unix, true) {
+                        commands.push(ChromeCommand::SetEgress {
+                            name: "unix".into(),
+                            on,
+                        });
+                        policy.unix = on;
+                        self.persist_policy(policy);
+                    }
+                    if let Some(on) = policy_row(ui, "Pipe", policy.pipe, true) {
+                        commands.push(ChromeCommand::SetEgress {
+                            name: "pipe".into(),
+                            on,
+                        });
+                        policy.pipe = on;
+                        self.persist_policy(policy);
+                    }
+
+                    group_label(ui, "Anonymous");
+                    if let Some(on) = policy_row(ui, "Tor", policy.tor, true) {
+                        commands.push(ChromeCommand::SetEgress {
+                            name: "tor".into(),
+                            on,
+                        });
+                        policy.tor = on;
+                        self.persist_policy(policy);
+                    }
+
+                    group_label(ui, "Clearnet");
+                    if let Some(on) = policy_row(ui, "TCP", policy.tcp, true) {
+                        commands.push(ChromeCommand::SetTcp(on));
+                        policy.tcp = on;
+                        self.persist_policy(policy);
+                    }
+                    if let Some(on) = policy_row(ui, "UDP", policy.udp, true) {
+                        commands.push(ChromeCommand::SetEgress {
+                            name: "udp".into(),
+                            on,
+                        });
+                        policy.udp = on;
+                        self.persist_policy(policy);
+                    }
+                    if let Some(on) = policy_row(ui, "WebRTC", policy.webrtc, true) {
+                        commands.push(ChromeCommand::SetEgress {
+                            name: "webrtc".into(),
+                            on,
+                        });
+                        policy.webrtc = on;
+                        self.persist_policy(policy);
+                    }
+
+                    group_label(ui, "Protocols");
+                    if let Some(on) = policy_row(ui, "HTTP", policy.http, true) {
+                        commands.push(ChromeCommand::SetProtocol {
+                            name: "http".into(),
+                            on,
+                        });
+                        policy.http = on;
+                        self.persist_policy(policy);
+                    }
+                    if let Some(on) = policy_row(ui, "HTTPS", policy.https, true) {
+                        commands.push(ChromeCommand::SetProtocol {
+                            name: "https".into(),
+                            on,
+                        });
+                        policy.https = on;
+                        self.persist_policy(policy);
+                    }
+                    if let Some(on) = policy_row(ui, "WS", policy.ws, true) {
+                        commands.push(ChromeCommand::SetProtocol {
+                            name: "ws".into(),
+                            on,
+                        });
+                        policy.ws = on;
+                        self.persist_policy(policy);
+                    }
+                    if let Some(on) = policy_row(ui, "WSS", policy.wss, true) {
+                        commands.push(ChromeCommand::SetProtocol {
+                            name: "wss".into(),
+                            on,
+                        });
+                        policy.wss = on;
+                        self.persist_policy(policy);
+                    }
+
+                    group_label(ui, "Security");
+                    if let Some(on) =
+                        policy_row(ui, "HTTPS secure session", policy.https_security, true)
+                    {
+                        commands.push(ChromeCommand::SetSecurity {
+                            name: "https".into(),
+                            on,
+                        });
+                        policy.https_security = on;
+                        self.persist_policy(policy);
+                    }
+                    if let Some(on) =
+                        policy_row(ui, "WSS secure session", policy.wss_security, true)
+                    {
+                        commands.push(ChromeCommand::SetSecurity {
+                            name: "wss".into(),
+                            on,
+                        });
+                        policy.wss_security = on;
+                        self.persist_policy(policy);
+                    }
+
+                    group_label(ui, "Host");
+                    if let Some(on) = policy_row(ui, "Sticky host", policy.sticky_host, false) {
+                        self.sticky_host = on;
+                        commands.push(ChromeCommand::SetStickyHost(on));
+                        policy.sticky_host = on;
+                        self.persist_policy(policy);
+                    }
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("Keeps a host on the egress first used")
+                            .small()
+                            .color(quiet_text(ui)),
+                    );
+                });
+            });
+    }
+}
+
+impl HostChrome for CompassChrome {
+    fn toolbar_height(&self) -> f32 {
+        if self.source_open {
+            268.0
+        } else {
+            88.0
+        }
+    }
+
+    fn draws_window_frame(&self) -> bool {
+        true
+    }
+
+    fn draw(&mut self, ui: &mut egui::Ui, view: &ChromeView) -> Vec<ChromeCommand> {
+        let policy = self.sync_view(ui, view);
+        let mut commands = Vec::new();
+        self.draw_command_bar(ui, view, &policy, &mut commands);
+        commands
+    }
+
+    fn draw_frame(&mut self, ui: &mut egui::Ui, view: &ChromeView) -> Vec<ChromeCommand> {
+        let mut policy = self.sync_view(ui, view);
+        let mut commands = Vec::new();
+        self.apply_shortcuts(ui, view, &mut commands);
+        self.draw_command_bar(ui, view, &policy, &mut commands);
+        self.draw_status(ui, view, &policy);
+        self.draw_source(ui);
+        self.draw_inspector(ui, &mut policy, &mut commands);
         commands
     }
 }
 
+/// Short status for the live policy. The address bar still names the egress used.
+pub(crate) fn status_line(policy: &Policy) -> String {
+    let egress = rigging::committed_load()
+        .map(|load| load.egress)
+        .filter(|egress| !egress.is_empty())
+        .unwrap_or_else(|| {
+            if policy.tcp {
+                "tcp".into()
+            } else if policy.tor {
+                "tor".into()
+            } else {
+                "none".into()
+            }
+        });
+    format!(
+        "Using {} · TCP {} · sticky host {}",
+        egress,
+        on_off(policy.tcp),
+        on_off(policy.sticky_host)
+    )
+}
+
 /// Visible on/off marks for the transports Compass policy controls.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn transport_readout(policy: &Policy) -> String {
     format!(
         "file {}  Tor {}  Unix {}  pipe {}  TCP {}  UDP {}  WebRTC {}  http {}  https {}  ws {}  wss {}  https security {}  wss security {}",
@@ -537,6 +815,13 @@ mod tests {
     }
 
     #[test]
+    fn inspector_starts_closed() {
+        let chrome = CompassChrome::new("about:blank");
+        assert!(!chrome.inspector_open);
+        assert!(chrome.draws_window_frame());
+    }
+
+    #[test]
     fn compass_readout_marks_tcp_off_and_tor_on() {
         let readout = transport_readout(&Policy::compass());
         assert_eq!(
@@ -564,5 +849,12 @@ mod tests {
         policy.tcp = false;
         assert!(transport_readout(&policy).contains("TCP off"));
         assert!(!transport_readout(&policy).contains("TCP on"));
+    }
+
+    #[test]
+    fn status_line_names_tcp_off_and_sticky_host() {
+        let line = status_line(&Policy::compass());
+        assert!(line.contains("TCP off"));
+        assert!(line.contains("sticky host on"));
     }
 }

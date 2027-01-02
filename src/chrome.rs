@@ -14,6 +14,7 @@ use rigging::{ChromeCommand, ChromeView, HostChrome, Policy};
 
 use crate::config::CompassConfig;
 use crate::history::{self, HistoryEntry};
+use crate::search::resolve_address_bar;
 use crate::source::{fetch_view_source, hover_chrome};
 
 const ADDRESS_ID: &str = "compass-address";
@@ -229,7 +230,8 @@ impl CompassChrome {
     }
 
     fn navigate(&mut self, commands: &mut Vec<ChromeCommand>) {
-        self.location = normalize_location(&self.location);
+        let policy = rigging::current_policy().unwrap_or_else(Policy::compass);
+        self.location = resolve_address_bar(&self.location, &policy);
         self.location_dirty = false;
         commands.push(ChromeCommand::Navigate(self.location.clone()));
     }
@@ -585,7 +587,7 @@ impl CompassChrome {
                         egui::TextEdit::singleline(&mut self.location)
                             .id(address_id)
                             .desired_width((ui.available_width() - reserved).max(140.0))
-                            .hint_text("Enter a URL")
+                            .hint_text("Search DuckDuckGo or enter a URL")
                             .margin(egui::Margin::symmetric(10, 6))
                             .font(egui::TextStyle::Body),
                     );
@@ -1144,12 +1146,7 @@ fn on_off(enabled: bool) -> &'static str {
 }
 
 pub(crate) fn normalize_location(input: &str) -> String {
-    let trimmed = input.trim();
-    if trimmed.is_empty() || trimmed.contains(':') {
-        trimmed.to_string()
-    } else {
-        format!("https://{trimmed}")
-    }
+    resolve_address_bar(input, &Policy::compass())
 }
 
 #[cfg(test)]
@@ -1160,6 +1157,15 @@ mod tests {
     #[test]
     fn bare_host_becomes_https() {
         assert_eq!(normalize_location("example.com"), "https://example.com");
+    }
+
+    #[test]
+    fn a_search_query_is_not_turned_into_a_host() {
+        assert_eq!(
+            normalize_location("privacy"),
+            format!("{}?q=privacy", crate::search::DUCKDUCKGO_ONION)
+        );
+        assert!(!normalize_location("privacy").starts_with("https://privacy"));
     }
 
     #[test]

@@ -10,11 +10,11 @@ Compass depends on Rigging only. Rigging hosts Servo, owns the parser, policy, H
 
 | Tree | Commit |
 | --- | --- |
-| Compass `main` | `64f3b4e` |
-| Rigging pin in Compass | `5b38ba0` |
-| Webrender pin in Compass | `6d634c2` |
-| Rigging `main` | `5b38ba0`, Servo `6d634c2` |
-| Servo fork `develop` | `6d634c2` |
+| Compass `main` | `9e4839c` |
+| Rigging pin in Compass | `d9fa334` |
+| Webrender pin in Compass | `aed80bf` |
+| Rigging `main` | `d9fa334`, Servo `aed80bf` |
+| Servo fork `develop` | `aed80bf` |
 | Harbor `main` | `acff58c`, Rigging `87c5679` |
 
 Harbor is behind current Rigging. Bump that pin before treating Harbor as current.
@@ -37,7 +37,7 @@ Upstream Servo `WebViewDelegate::load_web_resource` and `NetworkManager` are not
 
 The window on this landing:
 
-- `compass` opens a headed window with Back, Forward, Reload, Stop, tabs, a URL bar, a TCP switch, sticky host, view-source, and a readout of which transports are on or off. The wheel scrolls the page. Alert, confirm, prompt, and select dropdowns show in the window.
+- `compass` opens a headed window on the DuckDuckGo homepage, with Back, Forward, Reload, Stop, tabs, a URL bar, a TCP switch, sticky host, view-source, and a readout of which transports are on or off. With TCP off, that homepage is DuckDuckGo's onion and the load uses Tor. A new tab opens the same homepage. Address-bar text that is not a URL searches DuckDuckGo. The wheel scrolls the page. Alert, confirm, prompt, and select dropdowns show in the window.
 - Go lists recent visits. History and cookies stay on this machine across launches unless a privacy setting clears them.
 - A document the engine would not render opens a save dialog. The download uses the egress already chosen for that load.
 - Go and the policy inspector can request a new identity. The status line shows Tor readiness, identity, and the isolation id Rigging assigned to each site.
@@ -86,7 +86,7 @@ Compass does not use servoshell chrome. The toolbar, tabs, and bookmarks stay in
 
 ### Pin and leftovers
 
-- [x] Depend on Rigging `5b38ba0`, with the Webrender pin that tree requires
+- [x] Depend on Rigging `d9fa334`, with the Webrender pin that tree requires
 - [ ] Delete Direct/Tor `TransportManager` and Corsair supervision from the Compass crate
 - [ ] Drop the unused `default_transport` config once nothing reads it
 

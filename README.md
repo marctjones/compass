@@ -76,8 +76,10 @@ doh_server = "https://cloudflare-dns.com/dns-query"
 
 ### Running
 
-`compass` opens a window with TCP and UDP off, and with file, Tor, and Unix on.
-Ordinary pages leave through Tor. The toolbar has Back, Forward, Reload, the
+`compass` opens a window on DuckDuckGo, with TCP and UDP off, and with file, Tor, and Unix on.
+Ordinary pages leave through Tor, so the homepage uses DuckDuckGo's onion.
+Text in the address bar that is not a URL searches DuckDuckGo. A new tab opens
+the same homepage. The toolbar has Back, Forward, Reload, the
 URL bar, sticky host, and view-source. Egress, protocol, and security rows
 turn file, Tor, Unix, pipe, TCP, UDP, WebRTC, http, https, ws, and wss on or
 off, and keep the HTTPS and WSS secure sessions on unless the user turns them
@@ -89,7 +91,7 @@ and view-source show the egress actually used. A transport readout lists the
 current policy. Sticky host starts on.
 
 ```bash
-# Open the Compass window with TCP off
+# Open the Compass window on DuckDuckGo with TCP off
 compass
 
 # Open a URL

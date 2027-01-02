@@ -47,6 +47,7 @@ pub mod chrome;
 pub mod config;
 pub mod history;
 pub mod privacy;
+pub mod search;
 pub mod source;
 pub mod transport;
 pub mod wpt_bridge;

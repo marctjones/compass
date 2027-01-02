@@ -15,7 +15,7 @@ use compass::privacy::PrivacyManager;
 #[derive(Debug, Parser)]
 #[command(name = "compass", version, about)]
 struct Cli {
-    /// URL to open. Defaults to about:blank.
+    /// URL to open. Defaults to the DuckDuckGo homepage.
     url: Option<String>,
 
     /// Path to a Compass TOML config file
@@ -84,25 +84,36 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let options = LaunchOptions {
-        url: cli.url.unwrap_or_else(|| "about:blank".into()),
+    let tcp = if cli.closed {
+        Some(false)
+    } else if cli.tcp {
+        Some(true)
+    } else {
+        None
+    };
+    let tor = if cli.closed { Some(false) } else { None };
+    let sticky_host = if cli.sticky_off { Some(false) } else { None };
+    let mut options = LaunchOptions {
+        url: String::new(),
         headless: cli.headless || cli.screenshot.is_some(),
         screenshot: cli.screenshot,
         report: cli.report,
         control_socket: cli.control_socket,
-        webdriver_socket: cli.webdriver_socket,
+        webdriver_socket: cli.webdriver_socket.clone(),
         certificate_path: cli.certificate_path,
         ignore_certificate_errors: cli.ignore_certificate_errors,
-        tcp: if cli.closed {
-            Some(false)
-        } else if cli.tcp {
-            Some(true)
-        } else {
-            None
-        },
-        tor: if cli.closed { Some(false) } else { None },
-        sticky_host: if cli.sticky_off { Some(false) } else { None },
+        tcp,
+        tor,
+        sticky_host,
         config_path: Some(config_path),
     };
+    let policy = compass::browser::compass_policy(&config, &options);
+    options.url = cli.url.unwrap_or_else(|| {
+        if cli.webdriver_socket.is_some() {
+            "about:blank".into()
+        } else {
+            compass::search::homepage_url(&policy)
+        }
+    });
     run(config, options)
 }

@@ -32,7 +32,7 @@ pub struct LaunchOptions {
 impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
-            url: "about:blank".into(),
+            url: crate::search::homepage_url(&Policy::compass()),
             headless: false,
             screenshot: None,
             report: None,
@@ -73,9 +73,15 @@ pub fn run(config: CompassConfig, options: LaunchOptions) -> anyhow::Result<()> 
     let policy = compass_policy(&config, &options);
     let data_dir = crate::history::default_data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
+    let homepage = if options.webdriver_socket.is_some() {
+        "about:blank".to_string()
+    } else {
+        crate::search::homepage_url(&policy)
+    };
     let mut browser = BrowserConfig::new(&options.url)
         .with_title("Compass")
         .with_size(config.window.width, config.window.height)
+        .with_homepage(&homepage)
         .with_policy(policy)
         .with_config_dir(&data_dir)
         .with_fingerprint_resistance(config.privacy.fingerprint_resistance)

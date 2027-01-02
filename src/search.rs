@@ -29,9 +29,12 @@ pub fn resolve_address_bar(input: &str, policy: &Policy) -> String {
 }
 
 /// DuckDuckGo results for a query that is not a URL.
+///
+/// The HTML results page is used so a search still shows results when the
+/// scripted results page does not paint.
 pub fn search_url(query: &str, policy: &Policy) -> String {
     let encoded = url::form_urlencoded::byte_serialize(query.trim().as_bytes()).collect::<String>();
-    format!("{}?q={}", duckduckgo_origin(policy), encoded)
+    format!("{}html/?q={}", duckduckgo_origin(policy), encoded)
 }
 
 fn duckduckgo_origin(policy: &Policy) -> &'static str {
@@ -92,15 +95,15 @@ mod tests {
     fn a_non_url_query_searches_duckduckgo() {
         assert_eq!(
             resolve_address_bar("privacy", &tcp_off()),
-            format!("{DUCKDUCKGO_ONION}?q=privacy")
+            format!("{DUCKDUCKGO_ONION}html/?q=privacy")
         );
         assert_eq!(
             resolve_address_bar("hello world", &tcp_off()),
-            format!("{DUCKDUCKGO_ONION}?q=hello+world")
+            format!("{DUCKDUCKGO_ONION}html/?q=hello+world")
         );
         assert_eq!(
             resolve_address_bar("privacy", &tcp_on()),
-            format!("{DUCKDUCKGO_CLEARNET}?q=privacy")
+            format!("{DUCKDUCKGO_CLEARNET}html/?q=privacy")
         );
     }
 

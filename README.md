@@ -78,7 +78,7 @@ doh_server = "https://cloudflare-dns.com/dns-query"
 
 `compass` opens a window on DuckDuckGo, with TCP and UDP off, and with file, Tor, and Unix on.
 Ordinary pages leave through Tor, so the homepage uses DuckDuckGo's onion.
-Text in the address bar that is not a URL searches DuckDuckGo. A new tab opens
+Text in the address bar that is not a URL searches DuckDuckGo HTML results. A new tab opens
 the same homepage. The toolbar has Back, Forward, Reload, the
 URL bar, sticky host, and view-source. Egress, protocol, and security rows
 turn file, Tor, Unix, pipe, TCP, UDP, WebRTC, http, https, ws, and wss on or

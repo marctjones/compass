@@ -37,7 +37,7 @@ Upstream Servo `WebViewDelegate::load_web_resource` and `NetworkManager` are not
 
 The window on this landing:
 
-- `compass` opens a headed window on the DuckDuckGo homepage, with Back, Forward, Reload, Stop, tabs, a URL bar, a TCP switch, sticky host, view-source, and a readout of which transports are on or off. With TCP off, that homepage is DuckDuckGo's onion and the load uses Tor. A new tab opens the same homepage. Address-bar text that is not a URL searches DuckDuckGo. The wheel scrolls the page. Alert, confirm, prompt, and select dropdowns show in the window.
+- `compass` opens a headed window on the DuckDuckGo homepage, with Back, Forward, Reload, Stop, tabs, a URL bar, a TCP switch, sticky host, view-source, and a readout of which transports are on or off. With TCP off, that homepage is DuckDuckGo's onion and the load uses Tor. A new tab opens the same homepage. Address-bar text that is not a URL searches DuckDuckGo HTML results. The wheel scrolls the page. Alert, confirm, prompt, and select dropdowns show in the window.
 - Go lists recent visits. History and cookies stay on this machine across launches unless a privacy setting clears them.
 - A document the engine would not render opens a save dialog. The download uses the egress already chosen for that load.
 - Go and the policy inspector can request a new identity. The status line shows Tor readiness, identity, and the isolation id Rigging assigned to each site.

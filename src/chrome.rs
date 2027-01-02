@@ -1163,7 +1163,7 @@ mod tests {
     fn a_search_query_is_not_turned_into_a_host() {
         assert_eq!(
             normalize_location("privacy"),
-            format!("{}?q=privacy", crate::search::DUCKDUCKGO_ONION)
+            format!("{}html/?q=privacy", crate::search::DUCKDUCKGO_ONION)
         );
         assert!(!normalize_location("privacy").starts_with("https://privacy"));
     }

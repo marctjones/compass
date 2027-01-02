@@ -13,6 +13,7 @@ use rigging::egui;
 use rigging::{ChromeCommand, ChromeView, HostChrome, Policy};
 
 use crate::config::CompassConfig;
+use crate::history::{self, HistoryEntry};
 use crate::source::{fetch_view_source, hover_chrome};
 
 const ADDRESS_ID: &str = "compass-address";
@@ -34,19 +35,26 @@ pub struct CompassChrome {
     config_path: Option<PathBuf>,
     chrome_by_stored: HashMap<String, String>,
     last_view_url: String,
+    data_dir: Option<PathBuf>,
+    history: Vec<HistoryEntry>,
 }
 
 impl CompassChrome {
     pub fn new(start_url: impl Into<String>) -> Self {
-        Self::with_config(start_url, CompassConfig::default(), None)
+        Self::with_config(start_url, CompassConfig::default(), None, None)
     }
 
     pub fn with_config(
         start_url: impl Into<String>,
         config: CompassConfig,
         config_path: Option<PathBuf>,
+        data_dir: Option<PathBuf>,
     ) -> Self {
         let start_url = start_url.into();
+        let history = data_dir
+            .as_ref()
+            .map(|dir| history::load(dir))
+            .unwrap_or_default();
         Self {
             location: start_url.clone(),
             location_dirty: false,
@@ -62,6 +70,35 @@ impl CompassChrome {
             config_path,
             chrome_by_stored: HashMap::new(),
             last_view_url: start_url,
+            data_dir,
+            history,
+        }
+    }
+
+    fn remember_visit(&mut self, view: &ChromeView) {
+        let Some(report) = rigging::committed_load() else {
+            return;
+        };
+        if report.stored_url.is_empty() || report.stored_url != view.url {
+            return;
+        }
+        let before = self.history.clone();
+        history::record(
+            &mut self.history,
+            HistoryEntry {
+                chrome_url: report.chrome_url,
+                stored_url: report.stored_url,
+                title: if view.title.is_empty() {
+                    "Untitled".into()
+                } else {
+                    view.title.clone()
+                },
+            },
+        );
+        if self.history != before {
+            if let Some(dir) = &self.data_dir {
+                let _ = history::save(dir, &self.history);
+            }
         }
     }
 
@@ -246,6 +283,9 @@ impl CompassChrome {
         if !self.location_dirty && self.location != address && !address.is_empty() {
             self.location = address;
         }
+        if !view.loading {
+            self.remember_visit(view);
+        }
         let policy = rigging::current_policy().unwrap_or_else(Policy::compass);
         self.sticky_host = policy.sticky_host;
         self.hover = view.hover.clone();
@@ -417,6 +457,22 @@ impl CompassChrome {
                         {
                             commands.push(ChromeCommand::Stop);
                             ui.close();
+                        }
+                        ui.separator();
+                        ui.label("History");
+                        if self.history.is_empty() {
+                            ui.label("No visits yet");
+                        }
+                        for entry in self.history.iter().rev().take(20) {
+                            let label = if entry.title.is_empty() {
+                                entry.chrome_url.as_str()
+                            } else {
+                                entry.title.as_str()
+                            };
+                            if ui.button(label).clicked() {
+                                commands.push(ChromeCommand::Navigate(entry.chrome_url.clone()));
+                                ui.close();
+                            }
                         }
                     });
                     ui.menu_button("View", |ui| {

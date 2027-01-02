@@ -71,10 +71,13 @@ pub fn compass_policy(config: &CompassConfig, options: &LaunchOptions) -> Policy
 /// Open the Compass window and block until it closes.
 pub fn run(config: CompassConfig, options: LaunchOptions) -> anyhow::Result<()> {
     let policy = compass_policy(&config, &options);
+    let data_dir = crate::history::default_data_dir();
+    let _ = std::fs::create_dir_all(&data_dir);
     let mut browser = BrowserConfig::new(&options.url)
         .with_title("Compass")
         .with_size(config.window.width, config.window.height)
-        .with_policy(policy);
+        .with_policy(policy)
+        .with_config_dir(&data_dir);
 
     if options.headless || options.screenshot.is_some() {
         browser = browser.with_headless(true);
@@ -99,6 +102,7 @@ pub fn run(config: CompassConfig, options: LaunchOptions) -> anyhow::Result<()> 
                 options.url.clone(),
                 config.clone(),
                 options.config_path.clone(),
+                Some(data_dir.clone()),
             )));
     if let Some(path) = options.control_socket.clone() {
         builder = builder.control_socket(path);
@@ -107,6 +111,13 @@ pub fn run(config: CompassConfig, options: LaunchOptions) -> anyhow::Result<()> 
     builder
         .run()
         .map_err(|error| anyhow::anyhow!("browser failed: {error}"))?;
+
+    if config.privacy.clear_history_on_exit {
+        crate::history::clear(&data_dir);
+    }
+    if config.privacy.clear_cookies_on_exit {
+        crate::history::clear_cookies(&data_dir);
+    }
 
     let counts = rigging::egress_counts();
     let title = options

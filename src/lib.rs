@@ -45,6 +45,7 @@
 pub mod browser;
 pub mod chrome;
 pub mod config;
+pub mod history;
 pub mod privacy;
 pub mod source;
 pub mod transport;

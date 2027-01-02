@@ -134,9 +134,9 @@ impl CompassChrome {
 impl HostChrome for CompassChrome {
     fn toolbar_height(&self) -> f32 {
         if self.source_open {
-            308.0
+            332.0
         } else {
-            124.0
+            148.0
         }
     }
 
@@ -222,6 +222,11 @@ impl HostChrome for CompassChrome {
         ui.horizontal(|ui| {
             ui.label(transport_readout(&policy));
         });
+        if !view.load_error.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(&view.load_error);
+            });
+        }
 
         if self.source_open {
             ui.separator();

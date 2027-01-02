@@ -443,8 +443,10 @@ impl CompassChrome {
             .show_separator_line(false)
             .frame(bar_frame(ui))
             .show_inside(ui, |ui| {
-                egui::MenuBar::new().ui(ui, |ui| {
-                    ui.menu_button("File", |ui| {
+                ui.horizontal(|ui| {
+                    let file = ui.button("File");
+                    egui::Popup::menu(&file).show(|ui| {
+                        ui.label(egui::RichText::new("File").small().color(quiet_text(ui)));
                         if ui.button("New tab").clicked() {
                             commands.push(ChromeCommand::NewTab);
                             ui.close();
@@ -465,7 +467,8 @@ impl CompassChrome {
                             ui.close();
                         }
                     });
-                    ui.menu_button("Go", |ui| {
+                    let go = ui.button("Go");
+                    egui::Popup::menu(&go).show(|ui| {
                         if ui
                             .add_enabled(view.can_go_back, egui::Button::new("Back"))
                             .clicked()
@@ -512,7 +515,8 @@ impl CompassChrome {
                             }
                         }
                     });
-                    ui.menu_button("View", |ui| {
+                    let view_menu = ui.button("View");
+                    egui::Popup::menu(&view_menu).show(|ui| {
                         let source_label = if self.source_open {
                             "Hide source"
                         } else {
@@ -536,7 +540,8 @@ impl CompassChrome {
                             ui.close();
                         }
                     });
-                    ui.menu_button("Policy", |ui| {
+                    let policy_menu = ui.button("Policy");
+                    egui::Popup::menu(&policy_menu).show(|ui| {
                         ui.label(
                             egui::RichText::new(status_line(policy))
                                 .small()

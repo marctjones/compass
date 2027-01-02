@@ -77,7 +77,18 @@ pub fn run(config: CompassConfig, options: LaunchOptions) -> anyhow::Result<()> 
         .with_title("Compass")
         .with_size(config.window.width, config.window.height)
         .with_policy(policy)
-        .with_config_dir(&data_dir);
+        .with_config_dir(&data_dir)
+        .with_fingerprint_resistance(config.privacy.fingerprint_resistance)
+        .with_block_third_party_cookies(config.privacy.block_third_party_cookies);
+
+    if config.privacy.fingerprint_resistance {
+        if let Some(user_agent) = crate::privacy::PrivacyManager::new(config.privacy.clone())
+            .get_fingerprint_resistance_settings()
+            .get_user_agent()
+        {
+            browser = browser.with_user_agent(user_agent);
+        }
+    }
 
     if options.headless || options.screenshot.is_some() {
         browser = browser.with_headless(true);

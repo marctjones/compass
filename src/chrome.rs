@@ -188,6 +188,9 @@ impl CompassChrome {
             if (command && input.key_pressed(egui::Key::R)) || input.key_pressed(egui::Key::F5) {
                 commands.push(ChromeCommand::Reload);
             }
+            if input.key_pressed(egui::Key::Escape) && view.loading && !wants_keyboard {
+                commands.push(ChromeCommand::Stop);
+            }
             if command && input.key_pressed(egui::Key::U) {
                 if self.source_open {
                     self.close_source();
@@ -199,7 +202,11 @@ impl CompassChrome {
             {
                 self.inspector_open = !self.inspector_open;
             }
-            if input.key_pressed(egui::Key::Escape) && self.inspector_open && !wants_keyboard {
+            if input.key_pressed(egui::Key::Escape)
+                && self.inspector_open
+                && !view.loading
+                && !wants_keyboard
+            {
                 self.inspector_open = false;
             }
         });
@@ -368,6 +375,13 @@ impl CompassChrome {
                             commands.push(ChromeCommand::Reload);
                             ui.close();
                         }
+                        if ui
+                            .add_enabled(view.loading, egui::Button::new("Stop"))
+                            .clicked()
+                        {
+                            commands.push(ChromeCommand::Stop);
+                            ui.close();
+                        }
                     });
                     ui.menu_button("View", |ui| {
                         let source_label = if self.source_open {
@@ -420,6 +434,9 @@ impl CompassChrome {
                     }
                     if nav_button(ui, true, "Reload") {
                         commands.push(ChromeCommand::Reload);
+                    }
+                    if view.loading && nav_button(ui, true, "Stop") {
+                        commands.push(ChromeCommand::Stop);
                     }
                     ui.add_space(4.0);
                     let reserved = 84.0;
